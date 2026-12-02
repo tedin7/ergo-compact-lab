@@ -959,6 +959,13 @@ def _call_openrouter(prompt: str, model: str = "amazon/ergo-1.0") -> str:
 # Task evaluators
 # ---------------------------------------------------------------------------
 
+def _strip_think(response: str) -> str:
+    """Return the substring after the last </think> if present (else full response)."""
+    if "</think>" in response:
+        return response.split("</think>")[-1]
+    return response
+
+
 def _extract_code(response: str, lang: str) -> str:
     m = re.search(rf"```{lang}\s*(.*?)```", response, re.DOTALL | re.IGNORECASE)
     if m:
@@ -970,7 +977,7 @@ def _extract_code(response: str, lang: str) -> str:
 
 
 def _eval_coding_task(task: CodingTask, response: str) -> bool:
-    code = _extract_code(response, task.lang)
+    code = _extract_code(_strip_think(response), task.lang)
     if not code:
         return False
     with tempfile.TemporaryDirectory() as tmpdir:
@@ -1031,20 +1038,61 @@ def _check_think_closure(response: str) -> bool:
     return len(after_last) > 0
 
 
+def _extract_boxed_contents(text: str) -> list[str]:
+    """Extract contents of all \\boxed{...} expressions using balanced braces."""
+    results: list[str] = []
+    marker = "\\boxed{"
+    idx = 0
+    while True:
+        start = text.find(marker, idx)
+        if start == -1:
+            break
+        pos = start + len(marker)
+        depth = 1
+        while pos < len(text) and depth > 0:
+            ch = text[pos]
+            if ch == "{":
+                depth += 1
+            elif ch == "}":
+                depth -= 1
+            pos += 1
+        if depth == 0:
+            results.append(text[start + len(marker) : pos - 1])
+            idx = pos
+        else:
+            break
+    return results
+
+
 def _extract_math_answer(response: str) -> str:
-    tail = response.split("</think>")[-1] if "</think>" in response else response
-    boxed = re.findall(r"\\boxed\{([^}]+)\}", tail)
+    tail = _strip_think(response)
+    boxed = _extract_boxed_contents(tail)
     if boxed:
-        return boxed[-1].strip()
+        cand = boxed[-1].strip()
+        if "=" in cand:
+            cand = cand.split("=")[-1].strip()
+        elif "\\equiv" in cand or "≡" in cand:
+            cand = re.split(r"\\equiv|≡", cand)[-1]
+            cand = re.split(r"\\pmod|\(mod", cand)[0].strip()
+        if re.fullmatch(r"[-+]?\d+(?:\.\d+)?", cand):
+            return cand
+        nums = re.findall(r"[-+]?\d+(?:\.\d+)?", cand)
+        return nums[-1].strip() if nums else cand
     ans_m = re.findall(r"(?:Answer|answer)\s*[:=]\s*([-+]?\d+(?:\.\d+)?)", tail)
     if ans_m:
         return ans_m[-1].strip()
+    equiv_m = re.findall(
+        r"(?:\\equiv|≡)\s*([-+]?\d+(?:\.\d+)?)\s*(?:\\pmod|\(mod)",
+        tail,
+    )
+    if equiv_m:
+        return equiv_m[-1].strip()
     nums = re.findall(r"[-+]?\d+(?:\.\d+)?", tail)
     return nums[-1].strip() if nums else ""
 
 
 def _eval_json_task(task: JsonTask, response: str) -> bool:
-    raw = response.strip()
+    raw = _strip_think(response).strip()
     m = re.search(r"```(?:json)?\s*(\{.*?\})\s*```", raw, re.DOTALL | re.IGNORECASE)
     if m:
         raw = m.group(1)
@@ -1056,7 +1104,7 @@ def _eval_json_task(task: JsonTask, response: str) -> bool:
 
 
 def _eval_italian_task(task: ItalianTask, response: str) -> bool:
-    low = response.lower()
+    low = _strip_think(response).lower()
     words = re.findall(r"[a-zàèéìòù]+", low)
     if len(words) < task.min_words:
         return False
@@ -1067,7 +1115,7 @@ def _eval_italian_task(task: ItalianTask, response: str) -> bool:
 
 
 def _eval_niah_task(task: NiahTask, response: str) -> bool:
-    return task.needle in response
+    return task.needle in _strip_think(response)
 
 
 # ---------------------------------------------------------------------------

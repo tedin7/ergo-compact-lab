@@ -16,7 +16,14 @@ from qa.calibration_data import (
 )
 from qa.eval_suite import (
     _build_coding_tasks,
+    _build_italian_tasks,
+    _build_json_tasks,
+    _build_niah_tasks,
     _eval_coding_task,
+    _eval_italian_task,
+    _eval_json_task,
+    _eval_niah_task,
+    _extract_math_answer,
     detect_collapse,
     evaluate_layer_outputs,
     main as eval_main,
@@ -205,6 +212,42 @@ class TestLevel2Eval(unittest.TestCase):
             with open(out_path, "r", encoding="utf-8") as f:
                 data = json.load(f)
             self.assertTrue(data["passed"])
+
+    def test_strip_think_across_evaluators(self) -> None:
+        py_task = next(t for t in _build_coding_tasks() if t.lang == "python")
+        json_task = _build_json_tasks()[0]
+        it_task = _build_italian_tasks()[0]
+        niah_task = _build_niah_tasks()[0]
+
+        # Even if <think> contains misleading fences/keywords/needle, only post-</think> is evaluated
+        think = "<think>Planning ```python\nbad``` and {invalid json} and wrong text.</think>\n"
+        self.assertTrue(_eval_coding_task(py_task, think + f"```python\n{py_task.pass_solution}```"))
+        self.assertTrue(_eval_json_task(json_task, think + json.dumps(json_task.pass_json)))
+        self.assertTrue(_eval_italian_task(it_task, think + it_task.pass_text))
+        self.assertTrue(_eval_niah_task(niah_task, think + niah_task.needle))
+        self.assertFalse(_eval_niah_task(niah_task, f"<think>{niah_task.needle}</think>\nUNKNOWN"))
+
+    def test_extract_math_answer_nested_boxed_and_equations(self) -> None:
+        self.assertEqual(
+            _extract_math_answer("<think>work</think>\\boxed{\\text{Minimum } = 6}"),
+            "6",
+        )
+        self.assertEqual(
+            _extract_math_answer("<think>work</think>\\boxed{\\gcd(252,105)=21}"),
+            "21",
+        )
+        self.assertEqual(
+            _extract_math_answer("<think>work</think>\\boxed{x = 6}"),
+            "6",
+        )
+        self.assertEqual(
+            _extract_math_answer("<think>work</think>Therefore x \\equiv 23 \\pmod{105}."),
+            "23",
+        )
+        self.assertEqual(
+            _extract_math_answer("<think>work</think>\\boxed{x \\equiv 23 \\pmod{105}}"),
+            "23",
+        )
 
 
 if __name__ == "__main__":

@@ -1,0 +1,331 @@
+{
+  "project": "ergo-compact-lab",
+  "target_max_gb": 195.0,
+  "created_at": "2026-12-02T23:36:00+01:00",
+  "updated_at": "2026-12-03T00:03:00+01:00",
+  "phase0_audit": {
+    "hardware": {
+      "colab_vm": {
+        "gpu": "NVIDIA A100-SXM4-40GB",
+        "vram_free_gib": 40.4,
+        "cuda": "13.0",
+        "vcpu": 12,
+        "ram_total_gib": 83,
+        "ram_free_gib": 81,
+        "tmp_free_gb": 236,
+        "pytorch": "2.14.1+cu130",
+        "safetensors": "0.8.0",
+        "tokenizers": "0.23.3",
+        "note": "Colab G4/H100 returned HTTP 503; using A100-SXM4-40GB for Phase 2"
+      },
+      "controller_vps": {
+        "vcpu": 16,
+        "isa": "AVX2+FMA",
+        "ram_total_gib": 31,
+        "gpu": null,
+        "tmp_tmpfs_free_gb": 12,
+        "root_free_gb": 97
+      },
+      "hf_token_present": true,
+      "openrouter_api_key_present": true
+    },
+    "ds4_ergo_audit": {
+      "commit": "7d40ef8",
+      "branch": "origin/ergo",
+      "num_experts_dynamic": true,
+      "num_experts_per_layer_variable": false,
+      "num_experts_note": "global uniform ergo.expert_count 1..1024; non-uniform per-layer expert counts require Phase 3 patch",
+      "supported_qtypes_quants_c": [
+        "F32",
+        "BF16",
+        "Q8_0",
+        "Q4_K",
+        "Q2_K",
+        "IQ2_XXS"
+      ],
+      "supported_qtypes_ergo_gpu": [
+        "BF16",
+        "Q2_K",
+        "IQ2_XXS"
+      ],
+      "non_routed_hardcoded_in_graph": true,
+      "non_routed_hardcoded_note": "token_embd=F32, output/attn/L0/shared=BF16, ffn_up_exps=IQ2_XXS, ffn_down_exps=Q2_K",
+      "swa_ring_buffer_fixed": true,
+      "swa_ring_buffer_note": "min(ctx, 512 + prefill_batch), default 2560 slots on 48 local layers; bounded vs --ctx up to 1M"
+    },
+    "ergo_bf16_byte_budget_gb": {
+      "source_hf_gb": 2215.6685,
+      "source_hf_gib": 2063.5021,
+      "ds4_baseline_gb": 368.1443,
+      "ds4_baseline_gib": 342.8611,
+      "gguf_metadata_overhead_gb": 0.05,
+      "non_routed_breakdown_gb": {
+        "tok_embeddings": {
+          "native_dtype": "F32",
+          "native": 8.5899,
+          "Q8_0": 2.2817,
+          "Q4_K": 1.208
+        },
+        "lm_head": {
+          "native_dtype": "BF16",
+          "native": 4.295,
+          "Q8_0": 2.2817,
+          "Q4_K": 1.208
+        },
+        "attention_64": {
+          "native_dtype": "BF16",
+          "native": 19.3274,
+          "Q8_0": 10.2677,
+          "Q4_K": 5.4358
+        },
+        "layer0_dense": {
+          "native_dtype": "BF16",
+          "native": 1.0737,
+          "Q8_0": 0.5704,
+          "Q4_K": 0.302
+        },
+        "shared_experts_63": {
+          "native_dtype": "BF16",
+          "native": 16.9114,
+          "Q8_0": 8.9842,
+          "Q4_K": 4.7563
+        }
+      },
+      "protected_fp32_bf16_gb": {
+        "router_63_E256": 0.2643,
+        "expert_output_norm_63_E256": 0.5285,
+        "shared_expert_output_norm_63": 0.0021,
+        "sandwich_norms_and_residuals": 0.0127,
+        "total_gb": 0.8075
+      },
+      "routed_experts_E256_gb": {
+        "BF16": 2164.6635,
+        "up_IQ2_XXS_down_Q2_K": 317.0894,
+        "up_IQ2_XXS_down_IQ2_XXS": 279.0387
+      },
+      "summary_counts": {
+        "total_candidates": 270,
+        "fits_195_gb": 85,
+        "fits_195_gib": 118
+      }
+    },
+    "candidate_configs": [
+      {
+        "name": "ds4_baseline_reference",
+        "non_routed_preset": "native_F32_BF16",
+        "routed_preset": "up_IQ2_XXS_down_Q2_K",
+        "edge_k": 256,
+        "central_k": 256,
+        "avg_k": 256.0,
+        "total_gb": 368.1443,
+        "total_gib": 342.8611,
+        "fits_195_gb": false
+      },
+      {
+        "non_routed_preset": "Q4_K_all",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 134.48,
+        "total_gb": 159.9696,
+        "total_gib": 148.9833,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "hybrid_Q8_Q4",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 134.48,
+        "total_gb": 162.1171,
+        "total_gib": 150.9833,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "Q4_K_all",
+        "routed_preset": "edge_Q2_central_IQ2",
+        "edge_down_qtype": "Q2_K",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 134.48,
+        "total_gb": 163.3481,
+        "total_gib": 152.1298,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "hybrid_Q8_Q4",
+        "routed_preset": "edge_Q2_central_IQ2",
+        "edge_down_qtype": "Q2_K",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 134.48,
+        "total_gb": 165.4956,
+        "total_gib": 154.1298,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "Q4_K_all",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.0,
+        "edge_k": 256,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 144.25,
+        "total_gb": 170.6576,
+        "total_gib": 158.9373,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "Q8_0_all",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.5,
+        "central_k": 128,
+        "avg_k": 134.48,
+        "total_gb": 171.4452,
+        "total_gib": 159.6708,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "hybrid_Q8_Q4",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.1,
+        "edge_k": 230,
+        "central_cut": 0.4,
+        "central_k": 154,
+        "avg_k": 163.65,
+        "total_gb": 194.0076,
+        "total_gib": 180.6837,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "Q4_K_all",
+        "routed_preset": "all_IQ2_Q2",
+        "edge_down_qtype": "Q2_K",
+        "central_down_qtype": "Q2_K",
+        "edge_cut": 0.3,
+        "edge_k": 179,
+        "central_cut": 0.45,
+        "central_k": 141,
+        "avg_k": 145.83,
+        "total_gb": 194.0502,
+        "total_gib": 180.7233,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "hybrid_Q8_Q4",
+        "routed_preset": "edge_Q2_central_IQ2",
+        "edge_down_qtype": "Q2_K",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.2,
+        "edge_k": 205,
+        "central_cut": 0.4,
+        "central_k": 154,
+        "avg_k": 160.48,
+        "total_gb": 194.4067,
+        "total_gib": 181.0554,
+        "fits_195_gb": true
+      },
+      {
+        "non_routed_preset": "Q8_0_all",
+        "routed_preset": "all_IQ2_IQ2",
+        "edge_down_qtype": "IQ2_XXS",
+        "central_down_qtype": "IQ2_XXS",
+        "edge_cut": 0.0,
+        "edge_k": 256,
+        "central_cut": 0.45,
+        "central_k": 141,
+        "avg_k": 155.6,
+        "total_gb": 194.5389,
+        "total_gib": 181.1785,
+        "fits_195_gb": true
+      }
+    ]
+  },
+  "phase1_qa": {
+    "eval_suite_validated": true,
+    "eval_suite_tests": "15/15 unit tests pass, 52/52 mock pass",
+    "openrouter_baseline_available": true,
+    "baseline_model": "amazon/ergo-1.0",
+    "baseline_scores": {
+      "passed": false,
+      "counts": {
+        "coding": "19/20",
+        "math": "14/15",
+        "think_closure": "15/15",
+        "json": "10/10",
+        "italian": "2/5",
+        "niah": "2/2",
+        "total": "47/52",
+        "collapses": 1
+      },
+      "scores": {
+        "coding": 0.95,
+        "math": 0.9333333333333333,
+        "think_closure": 1.0,
+        "json": 1.0,
+        "italian": 0.4,
+        "niah": 1.0,
+        "overall": 0.9038461538461539
+      },
+      "collapses": [
+        {
+          "task_id": "c_03_gcd",
+          "reasons": [
+            "8gram_loop:6x:long long gcd_ll(long long..."
+          ]
+        }
+      ],
+      "failures": [
+        "italian_gate: 2/5 (40.0%) < 80%",
+        "collapse_gate: 1 collapses detected"
+      ],
+      "usage": {
+        "prompt_tokens": 8592,
+        "completion_tokens": 27882,
+        "total_tokens": 36474,
+        "reasoning_tokens": 23079
+      },
+      "elapsed_s": 64.52
+    }
+  },
+  "phase2_tournament_6_layers": {
+    "calibration_mix": "0.0:0.3:0.7",
+    "non_routed_results": {},
+    "routed_moe_results": {},
+    "intra_expert_relu2_zero_fraction": {},
+    "winning_recipe": null,
+    "estimated_total_gb": null
+  },
+  "phase3_runtime_ds4": {
+    "memcheck_errors": null,
+    "temp0_identity_pass": null,
+    "benchmarks_mini_ergo": {}
+  },
+  "phase4_full_64_layers": {
+    "last_completed_layer": -1,
+    "final_gguf_gb": null,
+    "iterations": []
+  }
+}

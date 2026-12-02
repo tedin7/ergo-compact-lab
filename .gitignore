@@ -7,6 +7,8 @@
 *.pth
 *.npy
 *.npz
+_build/
 __pycache__/
 .hf_cache/
+activations/
 checkpoints/*.bin
