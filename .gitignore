@@ -1,0 +1,12 @@
+*.gguf
+*.safetensors
+*.bin
+*.o
+*.so
+*.pt
+*.pth
+*.npy
+*.npz
+__pycache__/
+.hf_cache/
+checkpoints/*.bin
