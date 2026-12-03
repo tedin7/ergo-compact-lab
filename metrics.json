@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T02:09:08+01:00",
+  "updated_at": "2026-12-03T04:10:00+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -3995,11 +3995,44 @@
       "H_bar": [],
       "S_gap": [],
       "k_per_layer": [],
-      "central_sum": 8470
+      "central_sum": 8470,
+      "H_bar_partial": {
+        "0": 0.0,
+        "1": 1.646383,
+        "2": 1.850568,
+        "3": 1.787575,
+        "4": 1.977981,
+        "5": 2.004702,
+        "6": 2.022963,
+        "7": 1.99757,
+        "8": 2.033898,
+        "9": 2.032183,
+        "10": 2.031713,
+        "11": 2.014303,
+        "12": 2.034746,
+        "13": 2.025545
+      },
+      "S_gap_partial": {
+        "0": 0.0,
+        "1": 0.433059,
+        "2": 0.228874,
+        "3": 0.291866,
+        "4": 0.101461,
+        "5": 0.07474,
+        "6": 0.056479,
+        "7": 0.081871,
+        "8": 0.045544,
+        "9": 0.047259,
+        "10": 0.047729,
+        "11": 0.065139,
+        "12": 0.044696,
+        "13": 0.053897
+      }
     },
     "ewu_ablation": {},
     "layer_metrics": {},
     "final_gguf_gb": null,
-    "iterations": []
+    "iterations": [],
+    "pass1_last_completed_layer": 13
   }
 }
