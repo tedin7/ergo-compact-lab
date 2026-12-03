@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T07:32:00+01:00",
+  "updated_at": "2026-12-03T07:43:00+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -4258,10 +4258,64 @@
         125
       ]
     },
-    "ewu_ablation": {},
+    "ewu_ablation": {
+      "layers": [
+        {
+          "layer": 20,
+          "k_spare": 121,
+          "k_eval_pruned": 76,
+          "active_cal": 109,
+          "pruning": {
+            "vanilla_reap": {
+              "cal_cos": 0.996911,
+              "hold_cos": 0.96486
+            },
+            "rarity_reap": {
+              "cal_cos": 0.996889,
+              "hold_cos": 0.971526
+            }
+          },
+          "hold_cos_bf16_before_ewu": 0.971526,
+          "hold_cos_bf16_after_ewu": 0.971245,
+          "hold_cos_iq2_before_ewu": 0.959227,
+          "hold_cos_iq2_after_ewu": 0.959088,
+          "delta_holdout_iq2_cos": -0.000139,
+          "ewu_elapsed_s": 21.632,
+          "total_elapsed_s": 240.4
+        },
+        {
+          "layer": 40,
+          "k_spare": 161,
+          "k_eval_pruned": 78,
+          "active_cal": 112,
+          "pruning": {
+            "vanilla_reap": {
+              "cal_cos": 0.998359,
+              "hold_cos": 0.955355
+            },
+            "rarity_reap": {
+              "cal_cos": 0.998337,
+              "hold_cos": 0.955464
+            }
+          },
+          "hold_cos_bf16_before_ewu": 0.955464,
+          "hold_cos_bf16_after_ewu": 0.954857,
+          "hold_cos_iq2_before_ewu": 0.953764,
+          "hold_cos_iq2_after_ewu": 0.953189,
+          "delta_holdout_iq2_cos": -0.000575,
+          "ewu_elapsed_s": 24.007,
+          "total_elapsed_s": 283.4
+        }
+      ],
+      "mean_delta_holdout_iq2_cos": -0.000357,
+      "max_ewu_elapsed_s": 24.007,
+      "recommend_ewu": false
+    },
     "layer_metrics": {},
     "final_gguf_gb": null,
     "iterations": [],
-    "pass1_last_completed_layer": 63
+    "pass1_last_completed_layer": 63,
+    "ewu_enabled": false,
+    "token_rarity_weighting_enabled": true
   }
 }
