@@ -630,6 +630,42 @@ class TestLevel2Eval(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_run_level2_eval_non_think_max_tokens(self) -> None:
+        seen_max_tokens: list[object] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                seen_max_tokens.append(body.get("max_tokens"))
+                raw = json.dumps({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            run_level2_eval(
+                backend="ds4-server",
+                ds4_url=f"http://127.0.0.1:{srv.server_address[1]}",
+                max_tokens=512,
+                non_think_max_tokens=192,
+                task_filter=["py_01_two_sum", "math_01", "json_01", "it_01", "niah_1024"],
+                think_mode="math-only",
+            )
+            # Order in run_level2_eval: coding, math, json, italian, niah
+            self.assertEqual(seen_max_tokens, [192, 512, 192, 192, 192])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
 
 if __name__ == "__main__":
     unittest.main()

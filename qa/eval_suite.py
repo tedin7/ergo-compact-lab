@@ -1230,6 +1230,7 @@ def run_level2_eval(
     resume: bool = False,
     task_filter: list[str] | None = None,
     think_mode: str = "default",
+    non_think_max_tokens: int | None = None,
 ) -> dict[str, Any]:
     """Run all 52 Level 2 tasks (or filtered subset) against the selected backend."""
     if think_mode not in ("default", "none", "math-only"):
@@ -1298,11 +1299,16 @@ def run_level2_eval(
                 raise ValueError("--ds4-bin and --model are required for ds4 backend")
             return _call_ds4(prompt, ds4_bin=ds4_bin, model=model, extra_args=extra_args, timeout=timeout), {}
         if backend == "ds4-server":
+            effective_max_tokens = (
+                non_think_max_tokens
+                if enable_thinking is False and non_think_max_tokens is not None
+                else max_tokens
+            )
             return _call_ds4_server_detailed(
                 prompt,
                 ds4_url=ds4_url,
                 model=model,
-                max_tokens=max_tokens,
+                max_tokens=effective_max_tokens,
                 timeout=timeout,
                 enable_thinking=enable_thinking,
             )
@@ -1537,6 +1543,7 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--ds4-url", default="http://127.0.0.1:8080")
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--non-think-max-tokens", type=int, default=None)
     parser.add_argument("--save-responses", default=None)
     parser.add_argument("--resume", action="store_true", help="Resume from existing --save-responses file")
     parser.add_argument("--tasks", default=None, help="Comma-separated suite names or task IDs")
@@ -1581,6 +1588,7 @@ def main(argv: list[str] | None = None) -> int:
             resume=args.resume,
             task_filter=task_filter,
             think_mode=args.think_mode,
+            non_think_max_tokens=args.non_think_max_tokens,
         )
         _print_level2_table(report)
 
