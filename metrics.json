@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T10:23:24+01:00",
+  "updated_at": "2026-12-03T10:53:20+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -3990,7 +3990,7 @@
     "gpu": "NVIDIA A100-SXM4-40GB",
     "gpu_fallback_reason": "G4 HTTP 503 (3x), H100 HTTP 503 (2x)",
     "streaming_mode": "ssd_streaming_sp_moe",
-    "last_completed_layer": 22,
+    "last_completed_layer": 27,
     "spare_allocation": {
       "H_bar": [
         0.0,
@@ -4599,6 +4599,66 @@
         "elapsed_s": 364.479,
         "df_tmp_free_gb": 148.93,
         "ram_avail_gb": 78.44
+      },
+      "23": {
+        "stage": "moe",
+        "k_l": 126,
+        "rel_l2": 0.045791,
+        "sqnr_db": 26.784,
+        "H_bar": 2.024359,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 367.88,
+        "df_tmp_free_gb": 146.67,
+        "ram_avail_gb": 78.46
+      },
+      "24": {
+        "stage": "moe",
+        "k_l": 132,
+        "rel_l2": 0.049894,
+        "sqnr_db": 26.039,
+        "H_bar": 2.023269,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 379.052,
+        "df_tmp_free_gb": 144.32,
+        "ram_avail_gb": 78.44
+      },
+      "25": {
+        "stage": "moe",
+        "k_l": 127,
+        "rel_l2": 0.035439,
+        "sqnr_db": 29.01,
+        "H_bar": 2.035288,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 368.104,
+        "df_tmp_free_gb": 142.05,
+        "ram_avail_gb": 78.46
+      },
+      "26": {
+        "stage": "moe",
+        "k_l": 112,
+        "rel_l2": 0.035649,
+        "sqnr_db": 28.959,
+        "H_bar": 2.038847,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 350.951,
+        "df_tmp_free_gb": 140.02,
+        "ram_avail_gb": 78.46
+      },
+      "27": {
+        "stage": "moe",
+        "k_l": 112,
+        "rel_l2": 0.047978,
+        "sqnr_db": 26.379,
+        "H_bar": 2.038715,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 350.777,
+        "df_tmp_free_gb": 137.99,
+        "ram_avail_gb": 78.42
       }
     },
     "final_gguf_gb": null,
