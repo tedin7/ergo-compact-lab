@@ -26,6 +26,8 @@ from qa.eval_suite import (
     _build_json_tasks,
     _build_niah_tasks,
     _call_ds4_server,
+    _call_ds4_server_detailed,
+    _check_think_closure,
     _eval_coding_task,
     _eval_italian_task,
     _eval_json_task,
@@ -359,6 +361,274 @@ class TestLevel2Eval(unittest.TestCase):
                 saved = json.load(f)
             self.assertEqual(len(saved), 52)
             self.assertTrue(all(item["passed"] for item in saved))
+
+    def test_ds4_server_detailed_and_unclosed_think_on_length(self) -> None:
+        resp_text = _parse_chat_completion_response({
+            "choices": [{
+                "message": {"reasoning_content": "still thinking", "content": ""},
+                "finish_reason": "length",
+            }]
+        })
+        self.assertEqual(resp_text, "<think>still thinking")
+        self.assertFalse(_check_think_closure(resp_text))
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                payload = {
+                    "choices": [{
+                        "message": {"reasoning_content": "partial", "content": ""},
+                        "finish_reason": "length",
+                    }],
+                    "usage": {"prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46},
+                }
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            text, meta = _call_ds4_server_detailed("hi", ds4_url=f"http://127.0.0.1:{srv.server_address[1]}")
+            self.assertEqual(text, "<think>partial")
+            self.assertEqual(meta["finish_reason"], "length")
+            self.assertEqual(meta["usage"], {"prompt_tokens": 12, "completion_tokens": 34, "total_tokens": 46})
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_resume_skips_completed_and_retries_errored(self) -> None:
+        niah_tasks = _build_niah_tasks()
+        t0, t1 = niah_tasks[0], niah_tasks[1]
+        seen_prompts: list[str] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                prompt = body["messages"][0]["content"]
+                seen_prompts.append(prompt)
+                payload = {
+                    "choices": [{"message": {"content": t1.needle}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 5, "completion_tokens": 3, "total_tokens": 8},
+                }
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                resp_path = os.path.join(tmpdir, "responses.json")
+                # Pre-populate: t0 succeeded, t1 had an error
+                with open(resp_path, "w", encoding="utf-8") as f:
+                    json.dump([
+                        {
+                            "task_id": t0.task_id,
+                            "suite": "niah",
+                            "prompt": t0.prompt,
+                            "response": t0.needle,
+                            "passed": True,
+                            "collapsed": False,
+                            "elapsed_s": 0.1,
+                            "usage": {"prompt_tokens": 4, "completion_tokens": 2, "total_tokens": 6},
+                            "finish_reason": "stop",
+                            "error": None,
+                        },
+                        {
+                            "task_id": t1.task_id,
+                            "suite": "niah",
+                            "prompt": t1.prompt,
+                            "response": "",
+                            "passed": False,
+                            "collapsed": False,
+                            "elapsed_s": 0.1,
+                            "usage": {},
+                            "finish_reason": None,
+                            "error": "transient timeout",
+                        },
+                    ], f)
+
+                rc = eval_main([
+                    "--level", "2",
+                    "--backend", "ds4-server",
+                    "--ds4-url", f"http://127.0.0.1:{srv.server_address[1]}",
+                    "--save-responses", resp_path,
+                    "--resume",
+                    "--tasks", "niah",
+                ])
+                self.assertEqual(rc, 0)
+                self.assertEqual(len(seen_prompts), 1)
+                self.assertIn(t1.needle.split()[0], seen_prompts[0])
+                with open(resp_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.assertEqual(len(saved), 2)
+                self.assertTrue(all(item["passed"] and item["error"] is None for item in saved))
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_per_task_error_isolation(self) -> None:
+        niah_tasks = _build_niah_tasks()
+        t1 = niah_tasks[1]
+        call_count = 0
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                nonlocal call_count
+                call_count += 1
+                length = int(self.headers.get("Content-Length", "0"))
+                _ = self.rfile.read(length)
+                if call_count == 1:
+                    self.send_response(500)
+                    self.end_headers()
+                    return
+                payload = {
+                    "choices": [{"message": {"content": t1.needle}, "finish_reason": "stop"}],
+                    "usage": {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14},
+                }
+                raw = json.dumps(payload).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                resp_path = os.path.join(tmpdir, "responses.json")
+                report = run_level2_eval(
+                    backend="ds4-server",
+                    ds4_url=f"http://127.0.0.1:{srv.server_address[1]}",
+                    save_responses=resp_path,
+                    task_filter=["niah"],
+                )
+                self.assertEqual(call_count, 2)
+                self.assertFalse(report["passed"])
+                self.assertEqual(report["counts"]["niah"], "1/2")
+                self.assertEqual(report["usage"], {"prompt_tokens": 10, "completion_tokens": 4, "total_tokens": 14})
+                self.assertIn("elapsed_s", report)
+                with open(resp_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.assertEqual(len(saved), 2)
+                self.assertIsNotNone(saved[0]["error"])
+                self.assertFalse(saved[0]["passed"])
+                self.assertIsNone(saved[1]["error"])
+                self.assertTrue(saved[1]["passed"])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_ds4_server_enable_thinking_payload(self) -> None:
+        seen_bodies: list[dict[str, object]] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                seen_bodies.append(json.loads(self.rfile.read(length).decode("utf-8")))
+                raw = json.dumps({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{srv.server_address[1]}"
+            _call_ds4_server_detailed("hi", ds4_url=url, enable_thinking=False)
+            _call_ds4_server("hi", ds4_url=url, enable_thinking=None)
+            self.assertEqual(seen_bodies[0].get("chat_template_kwargs"), {"enable_thinking": False})
+            self.assertNotIn("chat_template_kwargs", seen_bodies[1])
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_think_mode_math_only_protocol(self) -> None:
+        seen_kwargs: list[object] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                seen_kwargs.append(body.get("chat_template_kwargs"))
+                raw = json.dumps({"choices": [{"message": {"content": "ok"}, "finish_reason": "stop"}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(raw)))
+                self.end_headers()
+                self.wfile.write(raw)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            with tempfile.TemporaryDirectory() as tmpdir:
+                resp_path = os.path.join(tmpdir, "responses.json")
+                report = run_level2_eval(
+                    backend="ds4-server",
+                    ds4_url=f"http://127.0.0.1:{srv.server_address[1]}",
+                    save_responses=resp_path,
+                    task_filter=["py_01_two_sum", "math_01", "json_01", "it_01", "niah_1024"],
+                    think_mode="math-only",
+                )
+                self.assertEqual(report["think_mode"], "math-only")
+                # Order in run_level2_eval: coding, math, json, italian, niah
+                self.assertEqual(
+                    seen_kwargs,
+                    [
+                        {"enable_thinking": False},
+                        {"enable_thinking": True},
+                        {"enable_thinking": False},
+                        {"enable_thinking": False},
+                        {"enable_thinking": False},
+                    ],
+                )
+                with open(resp_path, "r", encoding="utf-8") as f:
+                    saved = json.load(f)
+                self.assertEqual(
+                    [(e["suite"], e["think_enabled"]) for e in saved],
+                    [
+                        ("coding", False),
+                        ("math", True),
+                        ("json", False),
+                        ("italian", False),
+                        ("niah", False),
+                    ],
+                )
+        finally:
+            srv.shutdown()
+            srv.server_close()
 
 
 if __name__ == "__main__":

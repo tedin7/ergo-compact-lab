@@ -938,28 +938,36 @@ def _call_ds4(
 
 def _parse_chat_completion_response(data: dict[str, Any]) -> str:
     """Extract assistant content from an OpenAI-compatible chat completion JSON."""
-    msg = data["choices"][0]["message"]
+    choice = data["choices"][0]
+    msg = choice["message"]
     content = msg.get("content") or ""
     reasoning = msg.get("reasoning_content")
     if isinstance(reasoning, str) and reasoning.strip():
+        if not content and choice.get("finish_reason") == "length":
+            return f"<think>{reasoning}"
         return f"<think>{reasoning}</think>\n{content}"
     return content
 
 
-def _call_ds4_server(
+def _call_ds4_server_detailed(
     prompt: str,
     ds4_url: str = "http://127.0.0.1:8080",
     model: str = "",
     max_tokens: int = 2048,
     timeout: int = 300,
-) -> str:
+    enable_thinking: bool | None = None,
+) -> tuple[str, dict[str, Any]]:
+    """Call an OpenAI-compatible ds4-server endpoint and return (text, meta)."""
     url = f"{ds4_url.rstrip('/')}/v1/chat/completions"
-    payload = json.dumps({
+    body: dict[str, Any] = {
         "model": model or "ergo",
         "temperature": 0,
         "max_tokens": max_tokens,
         "messages": [{"role": "user", "content": prompt}],
-    }).encode("utf-8")
+    }
+    if enable_thinking is not None:
+        body["chat_template_kwargs"] = {"enable_thinking": bool(enable_thinking)}
+    payload = json.dumps(body).encode("utf-8")
     req = urllib.request.Request(
         url,
         data=payload,
@@ -971,7 +979,32 @@ def _call_ds4_server(
             data = json.loads(resp.read().decode("utf-8"))
     except urllib.error.URLError as exc:
         raise RuntimeError(f"ds4-server request failed ({url}): {exc}") from exc
-    return _parse_chat_completion_response(data)
+    choice = data["choices"][0]
+    usage = data.get("usage")
+    meta: dict[str, Any] = {
+        "usage": usage if isinstance(usage, dict) else {},
+        "finish_reason": choice.get("finish_reason"),
+    }
+    return _parse_chat_completion_response(data), meta
+
+
+def _call_ds4_server(
+    prompt: str,
+    ds4_url: str = "http://127.0.0.1:8080",
+    model: str = "",
+    max_tokens: int = 2048,
+    timeout: int = 300,
+    enable_thinking: bool | None = None,
+) -> str:
+    text, _ = _call_ds4_server_detailed(
+        prompt,
+        ds4_url=ds4_url,
+        model=model,
+        max_tokens=max_tokens,
+        timeout=timeout,
+        enable_thinking=enable_thinking,
+    )
+    return text
 
 
 def _call_openrouter(prompt: str, model: str = "amazon/ergo-1.0") -> str:
@@ -1167,6 +1200,22 @@ def _eval_niah_task(task: NiahTask, response: str) -> bool:
 # LIVELLO 2: Main runner & baseline diff
 # ---------------------------------------------------------------------------
 
+def _write_json_atomic(path: str, data: Any) -> None:
+    """Atomically write JSON data to path using a temporary file and os.replace."""
+    abs_path = os.path.abspath(path)
+    parent = os.path.dirname(abs_path)
+    os.makedirs(parent, exist_ok=True)
+    fd, tmp_path = tempfile.mkstemp(prefix=".tmp_", suffix=".json", dir=parent)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            json.dump(data, f, indent=2)
+        os.replace(tmp_path, abs_path)
+    except BaseException:
+        if os.path.exists(tmp_path):
+            os.unlink(tmp_path)
+        raise
+
+
 def run_level2_eval(
     backend: str = "mock",
     mock_mode: str = "pass",
@@ -1178,8 +1227,14 @@ def run_level2_eval(
     timeout: int = 300,
     max_tokens: int = 2048,
     save_responses: str | None = None,
+    resume: bool = False,
+    task_filter: list[str] | None = None,
+    think_mode: str = "default",
 ) -> dict[str, Any]:
-    """Run all 52 Level 2 tasks against the selected backend."""
+    """Run all 52 Level 2 tasks (or filtered subset) against the selected backend."""
+    if think_mode not in ("default", "none", "math-only"):
+        raise ValueError(f"Unknown think_mode: {think_mode!r}")
+    run_t0 = time.monotonic()
     coding_tasks = _build_coding_tasks()
     math_tasks = _build_math_tasks()
     json_tasks = _build_json_tasks()
@@ -1192,77 +1247,152 @@ def run_level2_eval(
     it_by_id = {t.task_id: t for t in italian_tasks}
     niah_by_id = {t.task_id: t for t in niah_tasks}
 
-    def generate(task_id: str, prompt: str) -> str:
+    if task_filter is not None:
+        filter_set = set(task_filter)
+        coding_tasks = [t for t in coding_tasks if "coding" in filter_set or t.task_id in filter_set]
+        math_tasks = [t for t in math_tasks if "math" in filter_set or t.task_id in filter_set]
+        json_tasks = [t for t in json_tasks if "json" in filter_set or t.task_id in filter_set]
+        italian_tasks = [t for t in italian_tasks if "italian" in filter_set or t.task_id in filter_set]
+        niah_tasks = [t for t in niah_tasks if "niah" in filter_set or t.task_id in filter_set]
+
+    resumed_by_id: dict[str, dict[str, Any]] = {}
+    if resume and save_responses and os.path.exists(save_responses):
+        with open(save_responses, "r", encoding="utf-8") as f:
+            prev_entries = json.load(f)
+        if isinstance(prev_entries, list):
+            for entry in prev_entries:
+                if isinstance(entry, dict) and entry.get("task_id") and not entry.get("error"):
+                    resumed_by_id[str(entry["task_id"])] = entry
+
+    def generate(task_id: str, prompt: str, enable_thinking: bool | None = None) -> tuple[str, dict[str, Any]]:
         if backend == "mock":
             if mock_mode == "loop":
-                return "loop_token_alpha " * 30 + " NaN "
+                return "loop_token_alpha " * 30 + " NaN ", {}
             if mock_mode == "pass":
                 if task_id in coding_by_id:
                     t = coding_by_id[task_id]
-                    return f"```{t.lang}\n{t.pass_solution}```"
+                    return f"```{t.lang}\n{t.pass_solution}```", {}
                 if task_id in math_by_id:
-                    return f"<think>Step by step derivation.</think>\n\\boxed{{{math_by_id[task_id].expected}}}"
+                    return f"<think>Step by step derivation.</think>\n\\boxed{{{math_by_id[task_id].expected}}}", {}
                 if task_id in json_by_id:
-                    return json.dumps(json_by_id[task_id].pass_json)
+                    return json.dumps(json_by_id[task_id].pass_json), {}
                 if task_id in it_by_id:
-                    return it_by_id[task_id].pass_text
+                    return it_by_id[task_id].pass_text, {}
                 if task_id in niah_by_id:
-                    return niah_by_id[task_id].needle
+                    return niah_by_id[task_id].needle, {}
             if mock_mode == "degraded":
                 if task_id in coding_by_id:
                     t = coding_by_id[task_id]
-                    return f"```{t.lang}\n{t.bad_solution}```"
+                    return f"```{t.lang}\n{t.bad_solution}```", {}
                 if task_id in math_by_id:
-                    return "<think>Unclosed thinking...\n999999"
+                    return "<think>Unclosed thinking...\n999999", {}
                 if task_id in json_by_id:
-                    return "{invalid json"
+                    return "{invalid json", {}
                 if task_id in it_by_id:
-                    return "English only short."
+                    return "English only short.", {}
                 if task_id in niah_by_id:
-                    return "UNKNOWN"
+                    return "UNKNOWN", {}
             raise ValueError(f"Unknown mock_mode: {mock_mode!r}")
         if backend == "ds4":
             if not ds4_bin or not model:
                 raise ValueError("--ds4-bin and --model are required for ds4 backend")
-            return _call_ds4(prompt, ds4_bin=ds4_bin, model=model, extra_args=extra_args, timeout=timeout)
+            return _call_ds4(prompt, ds4_bin=ds4_bin, model=model, extra_args=extra_args, timeout=timeout), {}
         if backend == "ds4-server":
-            return _call_ds4_server(
+            return _call_ds4_server_detailed(
                 prompt,
                 ds4_url=ds4_url,
                 model=model,
                 max_tokens=max_tokens,
                 timeout=timeout,
+                enable_thinking=enable_thinking,
             )
         if backend == "openrouter":
-            return _call_openrouter(prompt, model=model or "amazon/ergo-1.0")
+            return _call_openrouter(prompt, model=model or "amazon/ergo-1.0"), {}
         raise ValueError(f"Unknown backend: {backend!r}")
 
     total_tasks = len(coding_tasks) + len(math_tasks) + len(json_tasks) + len(italian_tasks) + len(niah_tasks)
     collapses: list[dict[str, Any]] = []
     responses_log: list[dict[str, Any]] = []
+    total_usage = {
+        "prompt_tokens": 0,
+        "completion_tokens": 0,
+        "total_tokens": 0,
+    }
     task_idx = 0
 
+    def _accumulate_usage(usage: dict[str, Any]) -> None:
+        for k in ("prompt_tokens", "completion_tokens", "total_tokens"):
+            val = usage.get(k)
+            if isinstance(val, (int, float)):
+                total_usage[k] += int(val)
+
     def run_one(suite: str, tid: str, prompt: str, eval_fn: Callable[[str], bool]) -> bool:
-        nonlocal task_idx
+        nonlocal task_idx, think_clean
         task_idx += 1
+
+        if think_mode == "default":
+            enable_thinking: bool | None = None
+        elif think_mode == "none":
+            enable_thinking = False
+        else:
+            enable_thinking = True if suite == "math" else False
+
+        if tid in resumed_by_id:
+            entry = dict(resumed_by_id[tid])
+            resp = str(entry.get("response") or "")
+            passed = bool(entry.get("passed", False))
+            collapsed = bool(entry.get("collapsed", False))
+            if collapsed:
+                collapses.append({"task_id": tid, "reasons": detect_collapse(resp)["reasons"]})
+            if suite == "math" and _check_think_closure(resp):
+                think_clean += 1
+            usage = entry.get("usage") if isinstance(entry.get("usage"), dict) else {}
+            _accumulate_usage(usage)
+            status = "PASS" if passed else "FAIL"
+            print(f"[qa {task_idx}/{total_tasks}] {tid} RESUMED ({status})", flush=True)
+            responses_log.append(entry)
+            return passed
+
         t0 = time.monotonic()
-        resp = generate(tid, prompt)
-        c = detect_collapse(resp)
-        if c["collapsed"]:
-            collapses.append({"task_id": tid, "reasons": c["reasons"]})
-        passed = eval_fn(resp)
+        error: str | None = None
+        resp = ""
+        meta: dict[str, Any] = {}
+        try:
+            resp, meta = generate(tid, prompt, enable_thinking=enable_thinking)
+        except Exception as exc:
+            error = str(exc) or exc.__class__.__name__
         elapsed = time.monotonic() - t0
-        status = "PASS" if passed else "FAIL"
-        print(f"[qa {task_idx}/{total_tasks}] {tid} {status} ({elapsed:.1f}s)", flush=True)
+
+        if error is not None:
+            collapsed = False
+            passed = False
+            print(f"[qa {task_idx}/{total_tasks}] {tid} ERROR ({elapsed:.1f}s): {error}", flush=True)
+        else:
+            c = detect_collapse(resp)
+            collapsed = bool(c["collapsed"])
+            if collapsed:
+                collapses.append({"task_id": tid, "reasons": c["reasons"]})
+            passed = eval_fn(resp)
+            status = "PASS" if passed else "FAIL"
+            print(f"[qa {task_idx}/{total_tasks}] {tid} {status} ({elapsed:.1f}s)", flush=True)
+
+        usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
+        _accumulate_usage(usage)
         responses_log.append({
             "task_id": tid,
             "suite": suite,
             "prompt": prompt,
             "response": resp,
             "passed": passed,
-            "collapsed": c["collapsed"],
+            "collapsed": collapsed,
             "elapsed_s": round(elapsed, 3),
+            "usage": usage,
+            "finish_reason": meta.get("finish_reason"),
+            "think_enabled": enable_thinking,
+            "error": error,
         })
+        if save_responses:
+            _write_json_atomic(save_responses, responses_log)
         return passed
 
     # 1. Coding (20)
@@ -1305,32 +1435,30 @@ def run_level2_eval(
     total_passed = coding_passed + math_passed + json_passed + italian_passed + niah_passed
 
     if save_responses:
-        os.makedirs(os.path.dirname(os.path.abspath(save_responses)), exist_ok=True)
-        with open(save_responses, "w", encoding="utf-8") as f:
-            json.dump(responses_log, f, indent=2)
+        _write_json_atomic(save_responses, responses_log)
 
     scores = {
-        "coding": coding_passed / len(coding_tasks),
-        "math": math_passed / len(math_tasks),
-        "think_closure": think_clean / len(math_tasks),
-        "json": json_passed / len(json_tasks),
-        "italian": italian_passed / len(italian_tasks),
-        "niah": niah_passed / len(niah_tasks),
-        "overall": total_passed / total_tasks,
+        "coding": coding_passed / len(coding_tasks) if coding_tasks else 0.0,
+        "math": math_passed / len(math_tasks) if math_tasks else 0.0,
+        "think_closure": think_clean / len(math_tasks) if math_tasks else 0.0,
+        "json": json_passed / len(json_tasks) if json_tasks else 0.0,
+        "italian": italian_passed / len(italian_tasks) if italian_tasks else 0.0,
+        "niah": niah_passed / len(niah_tasks) if niah_tasks else 0.0,
+        "overall": total_passed / total_tasks if total_tasks else 0.0,
     }
 
     failures: list[str] = []
-    if scores["coding"] < 0.80:
+    if coding_tasks and scores["coding"] < 0.80:
         failures.append(f"coding_gate: {coding_passed}/{len(coding_tasks)} ({scores['coding']:.1%}) < 80%")
-    if scores["math"] < 0.80:
+    if math_tasks and scores["math"] < 0.80:
         failures.append(f"math_gate: {math_passed}/{len(math_tasks)} ({scores['math']:.1%}) < 80%")
-    if scores["think_closure"] < 0.90:
+    if math_tasks and scores["think_closure"] < 0.90:
         failures.append(f"think_closure_gate: {think_clean}/{len(math_tasks)} ({scores['think_closure']:.1%}) < 90%")
-    if scores["json"] < 1.00:
+    if json_tasks and scores["json"] < 1.00:
         failures.append(f"json_gate: {json_passed}/{len(json_tasks)} ({scores['json']:.1%}) < 100%")
-    if scores["italian"] < 0.80:
+    if italian_tasks and scores["italian"] < 0.80:
         failures.append(f"italian_gate: {italian_passed}/{len(italian_tasks)} ({scores['italian']:.1%}) < 80%")
-    if scores["niah"] < 1.00:
+    if niah_tasks and scores["niah"] < 1.00:
         failures.append(f"niah_gate: {niah_passed}/{len(niah_tasks)} ({scores['niah']:.1%}) < 100%")
     if collapses:
         failures.append(f"collapse_gate: {len(collapses)} collapses detected")
@@ -1351,6 +1479,7 @@ def run_level2_eval(
     return {
         "passed": len(failures) == 0,
         "backend": backend,
+        "think_mode": think_mode,
         "counts": {
             "coding": f"{coding_passed}/{len(coding_tasks)}",
             "math": f"{math_passed}/{len(math_tasks)}",
@@ -1365,6 +1494,8 @@ def run_level2_eval(
         "collapses": collapses,
         "baseline_diff": baseline_diff,
         "failures": failures,
+        "usage": total_usage,
+        "elapsed_s": round(time.monotonic() - run_t0, 3),
     }
 
 
@@ -1407,6 +1538,9 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--timeout", type=int, default=300)
     parser.add_argument("--max-tokens", type=int, default=2048)
     parser.add_argument("--save-responses", default=None)
+    parser.add_argument("--resume", action="store_true", help="Resume from existing --save-responses file")
+    parser.add_argument("--tasks", default=None, help="Comma-separated suite names or task IDs")
+    parser.add_argument("--think-mode", choices=("default", "none", "math-only"), default="default")
     parser.add_argument("--model", default="")
     parser.add_argument("--extra-args", default="")
     parser.add_argument("--baseline-json", default=None)
@@ -1432,6 +1566,7 @@ def main(argv: list[str] | None = None) -> int:
         )
         print(json.dumps(report, indent=2))
     else:
+        task_filter = [s.strip() for s in args.tasks.split(",") if s.strip()] if args.tasks else None
         report = run_level2_eval(
             backend=args.backend,
             mock_mode=args.mock_mode,
@@ -1443,6 +1578,9 @@ def main(argv: list[str] | None = None) -> int:
             timeout=args.timeout,
             max_tokens=args.max_tokens,
             save_responses=args.save_responses,
+            resume=args.resume,
+            task_filter=task_filter,
+            think_mode=args.think_mode,
         )
         _print_level2_table(report)
 
