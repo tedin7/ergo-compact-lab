@@ -1,0 +1,25 @@
+# Model weights & binaries (NEVER commit)
+*.gguf
+*.safetensors
+*.bin
+*.pt
+*.pth
+*.ckpt
+*.o
+*.so
+*.dylib
+*.a
+ds4
+build/
+_build/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# Local caches & secrets
+.env
+*token*
+*secret*
+*.key
+ergo-shard-cache/
+ergo-lab-cache/
