@@ -12,3 +12,19 @@ __pycache__/
 .hf_cache/
 activations/
 checkpoints/*.bin
+# Model weights & binaries (NEVER commit)
+*.ckpt
+*.dylib
+*.a
+ds4
+build/
+*.pyc
+.pytest_cache/
+
+# Local caches & secrets
+.env
+*token*
+*secret*
+*.key
+ergo-shard-cache/
+ergo-lab-cache/
