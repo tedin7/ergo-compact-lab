@@ -44,6 +44,8 @@ rclone copy "${SRC_DIR}" "${DST_REMOTE}" \
     --include ".gitignore" \
     --include "Makefile" \
     --include "CMakeLists.txt" \
+    --include "*.patch" \
+    --include "*.diff" \
     --exclude "*"
 
 echo "Synced ${SRC_DIR} -> ${DST_REMOTE}"

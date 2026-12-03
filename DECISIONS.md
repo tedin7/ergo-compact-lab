@@ -43,3 +43,20 @@ Ogni decisione presa (o strategia scartata) viene registrata qui in poche righe 
 ### [2026-12-03] D010 — Stop di controllo fine Fase 2 e verdetto onesto `<= 195 GB`
 - **Decisione:** Fermarsi allo stop di controllo di fine Fase 2 prima di toccare `ds4` o avviare i 64 layer, presentando il verdetto `CONDITIONAL_PASS_HIGH_RISK` per il target `<= 195 GB`.
 - **Motivo:** Il target `<= 195 GB` e tecnicamente raggiungibile (`190.04 GB` / `176.99 GiB` Candidato E con Edge `256/256`, oppure `187.10 GB` / `174.25 GiB` Candidato A con Attention `Q8_0` e Edge `205/256`), MA con rischio residuo di regressione end-to-end sui 64 layer completi (per `118-132` esperti inattivi nei layer centrali saltati e `Q4_K` attention L40 `branch=0.9901`). Fallback certificabile pronto a `207.55 GB` (`193.29 GiB`) o `219.49 GB`.
+
+### [2026-12-03] D011 — Conferma utente: Candidato G (207.55 GB / 193.29 GiB) e avvio Fase 3
+- **Decisione:** Avviare Fase 3 e Fase 4 con il **Candidato G (`207.55 GB` / `193.29 GiB`)**:
+  - **Non-routed / dense:** `tok_embeddings`, `lm_head`, `attention` (`attn_qkv`, `attn_output`), `layer0_dense` (`ffn_up`, `ffn_down`) in `Q8_0`; `shared_experts` (`ffn_up_shexp`, `ffn_down_shexp`) in `Q4_K`; router (`ffn_gate_inp` `BF16`, `exp_probs_b` `F32`), norms e residual blend protetti in `FP32`/`BF16`.
+  - **Routed experts:** bordi `L1..4` e `L60..63` intatti `256/256` (`up=IQ2_XXS`, `down=Q2_K`); 55 layer centrali `L5..59` a `154/256` (taglio 40% REAP sequenziale, `up=IQ2_XXS`, `down=IQ2_XXS`).
+  - **Calibrazione confermata per Fase 4 (da D009):** mix `0.2:0.25:0.55` (C4/IT : Math : Code) su `>= 4.096-8.192` token con imatrix damping.
+  - **Scope Fase 3:** branch isolato `exp/ergo-compact-support` in `/tmp/ds4-runtime` (da `origin/ergo` `7d40ef8`, senza toccare `feat/ergo-dspark`); esclusi `1% outlier BF16` e `zero-skipping ReLU^2 block32` (gia scartati in D008); SWA 3:1 ring-buffer invariata (gia bounded da audit Fase 0).
+- **Motivo:** Conferma utente a valle dello stop di controllo D010 per privilegiare la tenuta end-to-end certificabile sui 64 layer con margine di sicurezza sotto 210 GB.
+
+### [2026-12-03] D012 — Completamento Fase 3 su A100 `sm_80` (`exp/ergo-compact-support`, commit `7b98e6c`)
+- **Decisione:** Chiudere la Fase 3 con esito `PASS` 100% su `NVIDIA A100-SXM4-40GB` (`CUDA 13.0`, branch `exp/ergo-compact-support` `7b98e6c` da `origin/ergo` `7d40ef8`) integrando:
+  - Supporto kernel + grafo per `Q8_0` (`type 8`), `Q4_K` (`type 12`), `IQ2_XXS` (`type 16`), `Q2_K` (`type 10`) per-layer e conteggi esperti non uniformi (`ergo.layer_expert_counts`), con allocazione `all_resident` exact-byte (`-32.2%` VRAM esperti su 8L Mini-Ergo, ~`10.0 GB` risparmiati su 64L Candidato G).
+  - Fix `CUBLAS_COMPUTE_32F_PEDANTIC` in `ergo_bf16_matmul_cuda` su A100 `sm_80` (risolve il fallimento upstream `type 30 batch 17` da `0.215628` a `0.142679`, `test_ergo_gpu` `35/35 PASS`).
+  - Prefetch asincrono SP-MoE lossless sotto `--ssd-streaming` (`+26.9%` decode tok/s `70.6 -> 89.6` con `cache=16`, `562/768` prefetch hits, `memcmp == 0` su tutte e 5 le varianti streaming/chunked).
+  - Opzione opt-in `--reuse-gating` (`+8.3%` decode tok/s a `alpha=0.25`, disabilitata di default e forzata OFF a `--temp 0` per identita bit-a-bit).
+  - Fix chiave piatta `ergo.expert_preload_order` in `assembler/build_compact_gguf.py` (`l_idx * max_experts + e_idx`).
+- **Motivo:** Tutte le suite (`test_ergo_quant`, `test_ergo_gpu` 35/35, `test_ergo_session`, `test_ergo_cli`, `test_ergo_compact --oracle` `min_cos=0.99993205` `8/8 top1`), `compute-sanitizer --tool memcheck` (5 suite, `0` errori) e identita `--temp 0` sono passate senza regressioni.

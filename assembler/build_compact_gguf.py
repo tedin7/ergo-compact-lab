@@ -511,6 +511,8 @@ def load_recipe(
         defaults = ("Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0")
     elif policy == "hybrid_q4k_q80":
         defaults = ("Q8_0", "Q8_0", "Q4_K", "Q4_K", "Q8_0", "Q8_0", "Q4_K", "Q4_K")
+    elif policy == "candidate_g":
+        defaults = ("Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q8_0", "Q4_K", "Q4_K")
     elif policy == "all_q4k":
         defaults = ("Q4_K", "Q4_K", "Q4_K", "Q4_K", "Q4_K", "Q4_K", "Q4_K", "Q4_K")
     elif policy in ("bf16", "unquantized"):
@@ -1327,6 +1329,10 @@ def assemble_compact_gguf(cfg: AssembleConfig) -> Path:
             return partial_path
 
         # Stages 0..num_layers-1
+        max_experts = max(
+            (s.num_experts for s in cfg.recipe.layer_specs.values() if not s.is_dense),
+            default=0,
+        )
         h_curr = np.load(cfg.checkpoint_dir / f"activations_layer_{last_completed}.npy")
 
         for l_idx in range(last_completed + 1, num_layers):
@@ -1467,7 +1473,7 @@ def assemble_compact_gguf(cfg: AssembleConfig) -> Path:
                             imp_up_exp[e_idx] = np.sum(x_sq[t_ids] * w_e[:, None], axis=0)
                             h_e = relu2(x_ffn_comp[t_ids] @ c_up[e_idx].T)
                             imp_down_exp[e_idx] = np.sum(np.square(h_e) * w_e[:, None], axis=0)
-                            key_id = str(l_idx * n_kept + e_idx)
+                            key_id = str(l_idx * max_experts + e_idx)
                             preload_counts[key_id] = preload_counts.get(key_id, 0) + int(len(t_ids))
                         else:
                             imp_up_exp[e_idx] = np.mean(x_sq, axis=0)
@@ -1577,7 +1583,12 @@ def assemble_compact_gguf(cfg: AssembleConfig) -> Path:
 # ---------------------------------------------------------------------------
 
 
-def make_mini_ergo(output_path: Path | str, threads: int = 4, seed: int = 42) -> Path:
+def _make_mini_ergo_impl(
+    output_path: Path | str,
+    cli_overrides: Dict[str, Any],
+    threads: int = 4,
+    seed: int = 42,
+) -> Path:
     """Create a tiny valid compact Ergo GGUF for Phase 3 ./ds4 testing."""
     out = Path(output_path)
     mini_config: Dict[str, Any] = {
@@ -1614,24 +1625,7 @@ def make_mini_ergo(output_path: Path | str, threads: int = 4, seed: int = 42) ->
         "torch_dtype": "bfloat16",
         "vocab_size": 512,
     }
-    recipe = load_recipe(
-        None,
-        mini_config,
-        cli_overrides={
-            "non_routed_policy": "hybrid_q4k_q80",
-            "edge_experts": 16,
-            "central_experts": 12,
-            "edge_method": "reap",
-            "central_method": "ream",
-            "up_qtype": "IQ2_XXS",
-            "down_qtype": "Q2_K",
-            "layer_overrides": {
-                "1": {"num_experts": 16, "method": "reap"},
-                "2": {"num_experts": 12, "method": "ream"},
-                "3": {"num_experts": 16, "method": "reap"},
-            },
-        },
-    )
+    recipe = load_recipe(None, mini_config, cli_overrides=cli_overrides)
     ckpt_dir = out.parent / (out.stem + "_ckpt")
     if ckpt_dir.exists():
         shutil.rmtree(ckpt_dir)
@@ -1649,6 +1643,48 @@ def make_mini_ergo(output_path: Path | str, threads: int = 4, seed: int = 42) ->
     res = assemble_compact_gguf(cfg)
     shutil.rmtree(ckpt_dir, ignore_errors=True)
     return res
+
+
+def make_mini_ergo(output_path: Path | str, threads: int = 4, seed: int = 42) -> Path:
+    """Create a tiny valid compact Ergo GGUF for Phase 3 ./ds4 testing."""
+    return _make_mini_ergo_impl(
+        output_path,
+        cli_overrides={
+            "non_routed_policy": "hybrid_q4k_q80",
+            "edge_experts": 16,
+            "central_experts": 12,
+            "edge_method": "reap",
+            "central_method": "ream",
+            "up_qtype": "IQ2_XXS",
+            "down_qtype": "Q2_K",
+            "layer_overrides": {
+                "1": {"num_experts": 16, "method": "reap"},
+                "2": {"num_experts": 12, "method": "ream"},
+                "3": {"num_experts": 16, "method": "reap"},
+            },
+        },
+        threads=threads,
+        seed=seed,
+    )
+
+
+def make_mini_ergo_candidate_g(output_path: Path | str, threads: int = 4, seed: int = 42) -> Path:
+    """Create a Candidato-G-style Mini-Ergo GGUF (Q8_0 emb/lm_head/attn/L0, Q4_K shared, L1/L3=16 Q2_K, L2=10 IQ2_XXS)."""
+    return _make_mini_ergo_impl(
+        output_path,
+        cli_overrides={
+            "non_routed_policy": "candidate_g",
+            "edge": {"method": "reap", "num_experts": 16, "up_qtype": "IQ2_XXS", "down_qtype": "Q2_K"},
+            "central": {"method": "reap", "num_experts": 10, "up_qtype": "IQ2_XXS", "down_qtype": "IQ2_XXS"},
+            "layer_overrides": {
+                "1": {"num_experts": 16, "method": "reap", "up_qtype": "IQ2_XXS", "down_qtype": "Q2_K"},
+                "2": {"num_experts": 10, "method": "reap", "up_qtype": "IQ2_XXS", "down_qtype": "IQ2_XXS"},
+                "3": {"num_experts": 16, "method": "reap", "up_qtype": "IQ2_XXS", "down_qtype": "Q2_K"},
+            },
+        },
+        threads=threads,
+        seed=seed,
+    )
 
 
 # ---------------------------------------------------------------------------

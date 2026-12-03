@@ -1,0 +1,512 @@
+{
+  "work_dir": "/tmp/phase3-mini-ergo",
+  "bin_path": "/tmp/ds4-runtime/tests/test_ergo_compact",
+  "gpu_before": [
+    {
+      "index": 0,
+      "name": "NVIDIA A100-SXM4-40GB",
+      "mem_used_mib": 576,
+      "mem_total_mib": 40960
+    }
+  ],
+  "checks": {
+    "parity_pair_a": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--parity",
+        "/tmp/phase3-mini-ergo/parity_baseline_bf16.gguf",
+        "/tmp/phase3-mini-ergo/parity_q8_nonrouted.gguf",
+        "10,20,30,40,50,60,70,80",
+        "0.999"
+      ],
+      "wall_sec": 0.677,
+      "result": {
+        "mode": "parity",
+        "passed": true,
+        "total_steps": 5,
+        "min_cosine": 0.99940565,
+        "max_abs": 0.087905,
+        "top1_matches": 5,
+        "nan_count": 0,
+        "inf_count": 0
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 48 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 40",
+        "ds4: Ergo SSD capacity 48 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 40"
+      ]
+    },
+    "parity_pair_a_candg_nonrouted": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--parity",
+        "/tmp/phase3-mini-ergo/parity_baseline_bf16.gguf",
+        "/tmp/phase3-mini-ergo/parity_candg_nonrouted.gguf",
+        "10,20,30,40,50,60,70,80",
+        "0.995"
+      ],
+      "wall_sec": 0.617,
+      "result": {
+        "mode": "parity",
+        "passed": true,
+        "total_steps": 5,
+        "min_cosine": 0.9954654,
+        "max_abs": 0.296921,
+        "top1_matches": 4,
+        "nan_count": 0,
+        "inf_count": 0
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 48 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 40",
+        "ds4: Ergo SSD capacity 48 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 40"
+      ]
+    },
+    "oracle_candidate_g": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--oracle",
+        "/tmp/phase3-mini-ergo/candidate_g_compact.gguf",
+        "10,20,30,40,50,60,70,80",
+        "/tmp/phase3-mini-ergo/candidate_g_expected_logits.f32",
+        "0.999"
+      ],
+      "wall_sec": 0.722,
+      "result": {
+        "mode": "oracle",
+        "passed": true,
+        "steps_checked": 8,
+        "min_cosine": 0.99993205,
+        "max_abs": 0.029832,
+        "top1_matches": 8,
+        "nan_count": 0,
+        "inf_count": 0,
+        "resident_chunk_cosine": 0.99994141,
+        "exact_cache2": true,
+        "exact_cache20_pf_on": true,
+        "exact_cache20_pf_off": true,
+        "exact_unchunked_pf_on": true,
+        "exact_unchunked_pf_off": true,
+        "argmax_ignores_reuse": true,
+        "reuse_015_finite": true,
+        "snapshot_exact": true,
+        "rewind_ok": true
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 62 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 263 cache hits, 47 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 62 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 3",
+        "ds4: Ergo expert I/O 0.00 GiB, 42 cache hits, 46 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 2 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 3",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 88 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 20 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 3",
+        "ds4: Ergo expert I/O 0.00 GiB, 22 cache hits, 66 misses, 0/0 staged pairs used, 22/32 prefetch hits",
+        "ds4: Ergo SSD capacity 20 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 3",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 88 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 20 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 46 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 20 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 46 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 8 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 106 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 8 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 106 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 8 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 72",
+        "ds4: Ergo expert I/O 0.00 GiB, 0 cache hits, 86 misses, 0/0 staged pairs used, 0/0 prefetch hits"
+      ]
+    }
+  },
+  "benchmarks": {
+    "prima_resident": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_prima_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "0",
+        "0",
+        "0.0",
+        "0"
+      ],
+      "wall_sec": 1.014,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": false,
+        "cache_experts": 0,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 23.806,
+        "median_prefill_tok_s": 5376.83,
+        "median_decode_ms": 74.097,
+        "median_decode_tok_s": 431.87,
+        "rss_mib": 454.55,
+        "hwm_mib": 475.18,
+        "model_mib": 40.0,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5289.02,
+          5376.83,
+          5421.93
+        ],
+        "decode_tok_s_runs": [
+          431.87,
+          435.23,
+          421.97
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 112 expert pairs (0.02 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 102 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 112 expert pairs (0.02 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 102 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 112 expert pairs (0.02 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 102 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 112 expert pairs (0.02 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 102 misses, 0/0 staged pairs used, 0/0 prefetch hits"
+      ]
+    },
+    "dopo_resident": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_dopo_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "0",
+        "0",
+        "0.0",
+        "0"
+      ],
+      "wall_sec": 0.965,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": false,
+        "cache_experts": 0,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 18.977,
+        "median_prefill_tok_s": 6744.99,
+        "median_decode_ms": 71.182,
+        "median_decode_tok_s": 449.55,
+        "rss_mib": 454.29,
+        "hwm_mib": 460.93,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6740.9,
+          6746.24,
+          6744.99
+        ],
+        "decode_tok_s_runs": [
+          449.32,
+          449.97,
+          449.55
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 82 expert pairs (0.01 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 77 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 82 expert pairs (0.01 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 77 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 82 expert pairs (0.01 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 77 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 82 expert pairs (0.01 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.01 GiB, 895 cache hits, 77 misses, 0/0 staged pairs used, 0/0 prefetch hits"
+      ]
+    },
+    "prima_stream_c16_pf_on": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_prima_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "1",
+        "16",
+        "0.0",
+        "0"
+      ],
+      "wall_sec": 1.846,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 23.978,
+        "median_prefill_tok_s": 5338.3,
+        "median_decode_ms": 288.626,
+        "median_decode_tok_s": 110.87,
+        "rss_mib": 454.5,
+        "hwm_mib": 475.44,
+        "model_mib": 40.0,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5338.3,
+          5346.54,
+          5243.69
+        ],
+        "decode_tok_s_runs": [
+          115.56,
+          110.87,
+          110.63
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.17 GiB, 587 cache hits, 410 misses, 0/0 staged pairs used, 587/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.17 GiB, 587 cache hits, 410 misses, 0/0 staged pairs used, 587/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.17 GiB, 587 cache hits, 410 misses, 0/0 staged pairs used, 587/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.17 GiB, 587 cache hits, 410 misses, 0/0 staged pairs used, 587/768 prefetch hits"
+      ]
+    },
+    "dopo_stream_c16_pf_on": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_dopo_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "1",
+        "16",
+        "0.0",
+        "0"
+      ],
+      "wall_sec": 2.086,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 19.774,
+        "median_prefill_tok_s": 6473.08,
+        "median_decode_ms": 357.23,
+        "median_decode_tok_s": 89.58,
+        "rss_mib": 454.33,
+        "hwm_mib": 461.44,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6050.26,
+          6473.08,
+          6842.81
+        ],
+        "decode_tok_s_runs": [
+          89.58,
+          89.39,
+          92.7
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 562 cache hits, 410 misses, 0/0 staged pairs used, 562/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 562 cache hits, 410 misses, 0/0 staged pairs used, 562/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 562 cache hits, 410 misses, 0/0 staged pairs used, 562/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 562 cache hits, 410 misses, 0/0 staged pairs used, 562/768 prefetch hits"
+      ]
+    },
+    "dopo_stream_c16_pf_off": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_dopo_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "1",
+        "16",
+        "0.0",
+        "1"
+      ],
+      "wall_sec": 2.487,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": true,
+        "median_prefill_ms": 20.887,
+        "median_prefill_tok_s": 6128.27,
+        "median_decode_ms": 453.198,
+        "median_decode_tok_s": 70.61,
+        "rss_mib": 454.18,
+        "hwm_mib": 460.36,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5762.14,
+          6515.24,
+          6128.27
+        ],
+        "decode_tok_s_runs": [
+          70.61,
+          69.92,
+          72.23
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.13 GiB, 0 cache hits, 972 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.13 GiB, 0 cache hits, 972 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.13 GiB, 0 cache hits, 972 misses, 0/0 staged pairs used, 0/0 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.13 GiB, 0 cache hits, 972 misses, 0/0 staged pairs used, 0/0 prefetch hits"
+      ]
+    },
+    "dopo_stream_c16_reuse_015": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_dopo_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "1",
+        "16",
+        "0.15",
+        "0"
+      ],
+      "wall_sec": 2.072,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.15,
+        "disable_prefetch": false,
+        "median_prefill_ms": 19.172,
+        "median_prefill_tok_s": 6676.29,
+        "median_decode_ms": 348.189,
+        "median_decode_tok_s": 91.9,
+        "rss_mib": 454.26,
+        "hwm_mib": 461.08,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6676.29,
+          5685.38,
+          6738.49
+        ],
+        "decode_tok_s_runs": [
+          91.9,
+          92.91,
+          91.71
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 592 cache hits, 380 misses, 0/0 staged pairs used, 592/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 592 cache hits, 380 misses, 0/0 staged pairs used, 592/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 592 cache hits, 380 misses, 0/0 staged pairs used, 592/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 592 cache hits, 380 misses, 0/0 staged pairs used, 592/768 prefetch hits"
+      ]
+    },
+    "dopo_stream_c16_reuse_025": {
+      "cmd": [
+        "/tmp/ds4-runtime/tests/test_ergo_compact",
+        "--bench",
+        "/tmp/phase3-mini-ergo/bench_dopo_8l.gguf",
+        "128",
+        "32",
+        "3",
+        "1",
+        "16",
+        "0.25",
+        "0"
+      ],
+      "wall_sec": 2.019,
+      "result": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.25,
+        "disable_prefetch": false,
+        "median_prefill_ms": 20.796,
+        "median_prefill_tok_s": 6155.03,
+        "median_decode_ms": 330.078,
+        "median_decode_tok_s": 96.95,
+        "rss_mib": 454.29,
+        "hwm_mib": 460.88,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6093.12,
+          6165.34,
+          6155.03
+        ],
+        "decode_tok_s_runs": [
+          96.95,
+          97.43,
+          95.68
+        ]
+      },
+      "ssd_stats_lines": [
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 628 cache hits, 344 misses, 0/0 staged pairs used, 628/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 628 cache hits, 344 misses, 0/0 staged pairs used, 628/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 628 cache hits, 344 misses, 0/0 staged pairs used, 628/768 prefetch hits",
+        "ds4: Ergo SSD capacity 16 expert pairs (0.00 GiB), KV 0.00 GiB, prefill chunk 192",
+        "ds4: Ergo expert I/O 0.15 GiB, 628 cache hits, 344 misses, 0/0 staged pairs used, 628/768 prefetch hits"
+      ]
+    }
+  },
+  "gpu_after": [
+    {
+      "index": 0,
+      "name": "NVIDIA A100-SXM4-40GB",
+      "mem_used_mib": 542,
+      "mem_total_mib": 40960
+    }
+  ]
+}

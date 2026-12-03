@@ -2,7 +2,31 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T01:02:00+01:00",
+  "updated_at": "2026-12-03T01:53:00+01:00",
+  "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
+  "confirmed_recipe_decision": "D011",
+  "confirmed_recipe_details": {
+    "name": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
+    "non_routed": {
+      "tok_embeddings": "Q8_0",
+      "lm_head": "Q8_0",
+      "attention": "Q8_0",
+      "layer0_dense": "Q8_0",
+      "shared_experts": "Q4_K"
+    },
+    "edge_k": 256,
+    "central_k": 154,
+    "edge_up_qtype": "IQ2_XXS",
+    "edge_down_qtype": "Q2_K",
+    "central_up_qtype": "IQ2_XXS",
+    "central_down_qtype": "IQ2_XXS",
+    "method": "reap_sequential",
+    "total_gb": 207.55,
+    "total_gib": 193.29,
+    "calibration_mix": "0.2:0.25:0.55",
+    "calibration_tokens": "4096-8192",
+    "imatrix_damping": true
+  },
   "phase0_audit": {
     "hardware": {
       "colab_vm": {
@@ -3590,9 +3614,376 @@
     ]
   },
   "phase3_runtime_ds4": {
-    "memcheck_errors": null,
-    "temp0_identity_pass": null,
-    "benchmarks_mini_ergo": {}
+    "memcheck_errors": 0,
+    "temp0_identity_pass": true,
+    "benchmarks_mini_ergo": {
+      "config": "8L Mini-Ergo, prefill=128, decode=32, 3-run median, A100-SXM4-40GB",
+      "memory_8l": {
+        "file_mib": {
+          "prima": 40.0,
+          "dopo": 22.31,
+          "delta_pct": -44.2
+        },
+        "gpu_resident_non_routed_mib": {
+          "prima": 20.44,
+          "dopo": 9.23,
+          "delta_pct": -54.8
+        },
+        "gpu_routed_experts_all_resident_mib": {
+          "prima": 16.41,
+          "dopo": 11.13,
+          "delta_pct": -32.2
+        },
+        "total_gpu_weights_mib": {
+          "prima": 36.85,
+          "dopo": 20.36,
+          "delta_pct": -44.8
+        },
+        "token_embd_mib": {
+          "prima": 2.0,
+          "dopo": 0.53,
+          "delta_pct": -73.5
+        },
+        "rss_hwm_mib": {
+          "prima": 475.18,
+          "dopo": 460.93,
+          "delta_mib": -14.25
+        },
+        "logical_expert_cache_slots_8l": {
+          "prima": 112,
+          "dopo": 82,
+          "freed": 30,
+          "delta_pct": -26.8
+        },
+        "logical_expert_cache_slots_64l_candg": {
+          "prima": 16128,
+          "dopo": 10518,
+          "freed": 5610,
+          "delta_pct": -34.8
+        },
+        "full_64l_candg_gb": {
+          "prima": 368.14,
+          "dopo": 207.55,
+          "delta_pct": -43.6,
+          "all_resident_exact_byte_saved_gb": 10.0
+        }
+      },
+      "prima_resident": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": false,
+        "cache_experts": 0,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 23.806,
+        "median_prefill_tok_s": 5376.83,
+        "median_decode_ms": 74.097,
+        "median_decode_tok_s": 431.87,
+        "rss_mib": 454.55,
+        "hwm_mib": 475.18,
+        "model_mib": 40.0,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5289.02,
+          5376.83,
+          5421.93
+        ],
+        "decode_tok_s_runs": [
+          431.87,
+          435.23,
+          421.97
+        ]
+      },
+      "dopo_resident": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": false,
+        "cache_experts": 0,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 18.977,
+        "median_prefill_tok_s": 6744.99,
+        "median_decode_ms": 71.182,
+        "median_decode_tok_s": 449.55,
+        "rss_mib": 454.29,
+        "hwm_mib": 460.93,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6740.9,
+          6746.24,
+          6744.99
+        ],
+        "decode_tok_s_runs": [
+          449.32,
+          449.97,
+          449.55
+        ]
+      },
+      "prima_stream_c16_pf_on": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 23.978,
+        "median_prefill_tok_s": 5338.3,
+        "median_decode_ms": 288.626,
+        "median_decode_tok_s": 110.87,
+        "rss_mib": 454.5,
+        "hwm_mib": 475.44,
+        "model_mib": 40.0,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5338.3,
+          5346.54,
+          5243.69
+        ],
+        "decode_tok_s_runs": [
+          115.56,
+          110.87,
+          110.63
+        ]
+      },
+      "dopo_stream_c16_pf_on": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": false,
+        "median_prefill_ms": 19.774,
+        "median_prefill_tok_s": 6473.08,
+        "median_decode_ms": 357.23,
+        "median_decode_tok_s": 89.58,
+        "rss_mib": 454.33,
+        "hwm_mib": 461.44,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6050.26,
+          6473.08,
+          6842.81
+        ],
+        "decode_tok_s_runs": [
+          89.58,
+          89.39,
+          92.7
+        ]
+      },
+      "dopo_stream_c16_pf_off": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.0,
+        "disable_prefetch": true,
+        "median_prefill_ms": 20.887,
+        "median_prefill_tok_s": 6128.27,
+        "median_decode_ms": 453.198,
+        "median_decode_tok_s": 70.61,
+        "rss_mib": 454.18,
+        "hwm_mib": 460.36,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          5762.14,
+          6515.24,
+          6128.27
+        ],
+        "decode_tok_s_runs": [
+          70.61,
+          69.92,
+          72.23
+        ]
+      },
+      "dopo_stream_c16_reuse_015": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.15,
+        "disable_prefetch": false,
+        "median_prefill_ms": 19.172,
+        "median_prefill_tok_s": 6676.29,
+        "median_decode_ms": 348.189,
+        "median_decode_tok_s": 91.9,
+        "rss_mib": 454.26,
+        "hwm_mib": 461.08,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6676.29,
+          5685.38,
+          6738.49
+        ],
+        "decode_tok_s_runs": [
+          91.9,
+          92.91,
+          91.71
+        ]
+      },
+      "dopo_stream_c16_reuse_025": {
+        "mode": "bench",
+        "passed": true,
+        "runs": 3,
+        "prefill_len": 128,
+        "decode_steps": 32,
+        "ssd_streaming": true,
+        "cache_experts": 16,
+        "reuse_alpha": 0.25,
+        "disable_prefetch": false,
+        "median_prefill_ms": 20.796,
+        "median_prefill_tok_s": 6155.03,
+        "median_decode_ms": 330.078,
+        "median_decode_tok_s": 96.95,
+        "rss_mib": 454.29,
+        "hwm_mib": 460.88,
+        "model_mib": 22.31,
+        "nan_count": 0,
+        "inf_count": 0,
+        "prefill_tok_s_runs": [
+          6093.12,
+          6165.34,
+          6155.03
+        ],
+        "decode_tok_s_runs": [
+          96.95,
+          97.43,
+          95.68
+        ]
+      },
+      "summary_deltas": {
+        "resident_prefill_tok_s_pct": 25.4,
+        "resident_decode_tok_s_pct": 4.1,
+        "stream_c16_prefetch_decode_tok_s_pct": 26.9,
+        "stream_c16_prefetch_hits": "562/768 (73.2%)",
+        "stream_c16_reuse_025_vs_pf_on_pct": 8.3,
+        "stream_c16_reuse_025_vs_pf_off_pct": 37.4
+      }
+    },
+    "branch": "exp/ergo-compact-support",
+    "base_commit": "7d40ef8",
+    "status": "completed",
+    "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
+    "confirmed_recipe_decision": "D011",
+    "confirmed_recipe_details": {
+      "name": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
+      "non_routed": {
+        "tok_embeddings": "Q8_0",
+        "lm_head": "Q8_0",
+        "attention": "Q8_0",
+        "layer0_dense": "Q8_0",
+        "shared_experts": "Q4_K"
+      },
+      "edge_k": 256,
+      "central_k": 154,
+      "edge_up_qtype": "IQ2_XXS",
+      "edge_down_qtype": "Q2_K",
+      "central_up_qtype": "IQ2_XXS",
+      "central_down_qtype": "IQ2_XXS",
+      "method": "reap_sequential",
+      "total_gb": 207.55,
+      "total_gib": 193.29,
+      "calibration_mix": "0.2:0.25:0.55",
+      "calibration_tokens": "4096-8192",
+      "imatrix_damping": true
+    },
+    "commit": "7b98e6c",
+    "gpu": "NVIDIA A100-SXM4-40GB",
+    "cuda_arch": "sm_80",
+    "cuda_version": "13.0",
+    "compile_errors": 0,
+    "compile_new_warnings": 0,
+    "memcheck_suites_passed": [
+      "test_ergo_gpu",
+      "test_ergo_compact_oracle",
+      "test_ergo_compact_parity",
+      "test_ergo_session",
+      "ds4_cli_ssd_streaming"
+    ],
+    "upstream_and_kernel_qa": {
+      "test_ergo_quant": "PASS",
+      "test_ergo_gpu": "35/35 PASS",
+      "test_ergo_session": "PASS",
+      "test_ergo_cli": "PASS",
+      "cublas_pedantic_bf16_fix": {
+        "upstream_type30_batch17_err": 0.215628,
+        "fixed_type30_batch17_err": 0.142679
+      }
+    },
+    "numeric_parity": {
+      "parity_pair_a_q8_nonrouted": {
+        "mode": "parity",
+        "passed": true,
+        "total_steps": 5,
+        "min_cosine": 0.99940565,
+        "max_abs": 0.087905,
+        "top1_matches": 5,
+        "nan_count": 0,
+        "inf_count": 0
+      },
+      "parity_pair_a_candg_nonrouted": {
+        "mode": "parity",
+        "passed": true,
+        "total_steps": 5,
+        "min_cosine": 0.9954654,
+        "max_abs": 0.296921,
+        "top1_matches": 4,
+        "nan_count": 0,
+        "inf_count": 0
+      },
+      "oracle_candidate_g_6l": {
+        "mode": "oracle",
+        "passed": true,
+        "steps_checked": 8,
+        "min_cosine": 0.99993205,
+        "max_abs": 0.029832,
+        "top1_matches": 8,
+        "nan_count": 0,
+        "inf_count": 0,
+        "resident_chunk_cosine": 0.99994141,
+        "exact_cache2": true,
+        "exact_cache20_pf_on": true,
+        "exact_cache20_pf_off": true,
+        "exact_unchunked_pf_on": true,
+        "exact_unchunked_pf_off": true,
+        "argmax_ignores_reuse": true,
+        "reuse_015_finite": true,
+        "snapshot_exact": true,
+        "rewind_ok": true
+      }
+    },
+    "exported_patches": [
+      "patches/0001-Ergo-compact-runtime-support-for-Candidate-G-Q8_0-Q4.patch",
+      "patches/exp-ergo-compact-support.diff",
+      "patches/README.md"
+    ]
   },
   "phase4_full_64_layers": {
     "last_completed_layer": -1,

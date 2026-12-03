@@ -30,6 +30,7 @@ from assembler.build_compact_gguf import (
     build_layout,
     load_recipe,
     make_mini_ergo,
+    make_mini_ergo_candidate_g,
     parse_gguf_file,
 )
 
@@ -284,6 +285,44 @@ class TestAssembler(unittest.TestCase):
         self.assertEqual(len(metric_lines), 5)
         layers_logged = [json.loads(line)["layer"] for line in metric_lines]
         self.assertEqual(layers_logged, [-1, 0, 1, 2, 3])
+
+    def test_candidate_g_layout_and_non_colliding_preload_keys(self) -> None:
+        out_gguf = self.tmpdir / "mini-ergo-cand-g.gguf"
+        make_mini_ergo_candidate_g(out_gguf, threads=2, seed=42)
+        parsed = parse_gguf_file(out_gguf)
+        kv = parsed["kv"]
+
+        max_experts = kv["ergo.expert_count"]
+        layer_counts = kv["ergo.layer_expert_counts"]
+        self.assertEqual(max_experts, 16)
+        self.assertEqual(layer_counts, [0, 16, 10, 16])
+
+        preload_keys = [k for k in kv["ergo.expert_preload_order"] if k != 0xFFFFFFFF]
+        self.assertGreater(len(preload_keys), 0)
+        self.assertEqual(len(preload_keys), len(set(preload_keys)))
+        for key in preload_keys:
+            layer = key // max_experts
+            expert = key % max_experts
+            self.assertGreaterEqual(layer, 1)
+            self.assertLess(layer, len(layer_counts))
+            self.assertLess(expert, layer_counts[layer])
+
+        by_name = {t["name"]: t for t in parsed["tensors"]}
+        self.assertEqual(by_name["token_embd.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["output.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["blk.0.ffn_up.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["blk.0.ffn_down.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["blk.1.attn_qkv.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["blk.1.attn_output.weight"]["qtype"], QTYPE_Q8_0)
+        self.assertEqual(by_name["blk.1.ffn_up_shexp.weight"]["qtype"], QTYPE_Q4_K)
+        self.assertEqual(by_name["blk.1.ffn_down_shexp.weight"]["qtype"], QTYPE_Q4_K)
+        self.assertEqual(by_name["blk.1.ffn_up_exps.weight"]["qtype"], QTYPE_IQ2_XXS)
+        self.assertEqual(by_name["blk.1.ffn_down_exps.weight"]["qtype"], QTYPE_Q2_K)
+        self.assertEqual(by_name["blk.2.ffn_up_exps.weight"]["shape"], (256, 256, 10))
+        self.assertEqual(by_name["blk.2.ffn_up_exps.weight"]["qtype"], QTYPE_IQ2_XXS)
+        self.assertEqual(by_name["blk.2.ffn_down_exps.weight"]["shape"], (256, 256, 10))
+        self.assertEqual(by_name["blk.2.ffn_down_exps.weight"]["qtype"], QTYPE_IQ2_XXS)
+        self.assertEqual(by_name["blk.3.ffn_down_exps.weight"]["qtype"], QTYPE_Q2_K)
 
 
 if __name__ == "__main__":
