@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T08:25:26+01:00",
+  "updated_at": "2026-12-03T08:55:35+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -3990,7 +3990,7 @@
     "gpu": "NVIDIA A100-SXM4-40GB",
     "gpu_fallback_reason": "G4 HTTP 503 (3x), H100 HTTP 503 (2x)",
     "streaming_mode": "ssd_streaming_sp_moe",
-    "last_completed_layer": 5,
+    "last_completed_layer": 9,
     "spare_allocation": {
       "H_bar": [
         0.0,
@@ -4395,6 +4395,54 @@
         "elapsed_s": 435.949,
         "df_tmp_free_gb": 206.31,
         "ram_avail_gb": 78.47
+      },
+      "6": {
+        "stage": "moe",
+        "k_l": 224,
+        "rel_l2": 0.032216,
+        "sqnr_db": 29.839,
+        "H_bar": 2.001394,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 435.936,
+        "df_tmp_free_gb": 202.47,
+        "ram_avail_gb": 78.48
+      },
+      "7": {
+        "stage": "moe",
+        "k_l": 224,
+        "rel_l2": 0.035403,
+        "sqnr_db": 29.019,
+        "H_bar": 1.988357,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 435.765,
+        "df_tmp_free_gb": 198.64,
+        "ram_avail_gb": 78.46
+      },
+      "8": {
+        "stage": "moe",
+        "k_l": 224,
+        "rel_l2": 0.022434,
+        "sqnr_db": 32.982,
+        "H_bar": 2.010276,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 439.766,
+        "df_tmp_free_gb": 194.8,
+        "ram_avail_gb": 78.45
+      },
+      "9": {
+        "stage": "moe",
+        "k_l": 224,
+        "rel_l2": 0.032233,
+        "sqnr_db": 29.834,
+        "H_bar": 2.010977,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 436.656,
+        "df_tmp_free_gb": 190.96,
+        "ram_avail_gb": 78.48
       }
     },
     "final_gguf_gb": null,
