@@ -1,0 +1,23 @@
+[
+  {
+    "task_id": "py_01_two_sum",
+    "suite": "coding",
+    "prompt": "Write Python function `two_sum(nums, target)` returning indices `(i, j)` with `i < j` such that `nums[i] + nums[j] == target`.",
+    "response": "```python\ndef two_sum(nums, target):\n    seen = {}\n    for j, num in enumerate(nums):\n        i = seen.get(target - num)\n        if i is not None:\n            return (i, j)\n        seen[num] = j\n    return None\n```\n\nThis runs in O(n) time and returns the first pair found, or `None` if no pair exists.",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 1638.765,
+    "usage": {
+      "prompt_tokens": 89,
+      "completion_tokens": 95,
+      "total_tokens": 184,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 89
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
+  }
+]
