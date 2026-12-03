@@ -19,5 +19,47 @@
     "finish_reason": "stop",
     "think_enabled": false,
     "error": null
+  },
+  {
+    "task_id": "json_03",
+    "suite": "json",
+    "prompt": "Return ONLY JSON: {\"layer\": \"moe\", \"top_k\": 8, \"active\": true}.",
+    "response": "{\"layer\": \"moe\", \"top_k\": 8, \"active\": true}",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 594.442,
+    "usage": {
+      "prompt_tokens": 72,
+      "completion_tokens": 19,
+      "total_tokens": 91,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 72
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
+  },
+  {
+    "task_id": "json_06",
+    "suite": "json",
+    "prompt": "Return ONLY JSON: {\"lang\": \"it\", \"tokens\": <int between 10 and 100>}.",
+    "response": "{\"lang\": \"it\", \"tokens\": 10}",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 476.891,
+    "usage": {
+      "prompt_tokens": 75,
+      "completion_tokens": 13,
+      "total_tokens": 88,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 75
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
   }
 ]
