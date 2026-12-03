@@ -124,5 +124,26 @@
     "finish_reason": "stop",
     "think_enabled": null,
     "error": null
+  },
+  {
+    "task_id": "math_08",
+    "suite": "math",
+    "prompt": "Compute C(10, 3).",
+    "response": "<think>I need to compute C(10,3) = 120. I should provide a concise answer, perhaps with the formula. I need to make sure there is no hidden issue. C(10,3)=10!/(3!7!)=(10*9*8)/(3*2*1)=720/6=120. I'll respond concisely.</think>\n\\[\nC(10,3)=\\frac{10!}{3!\\,7!}=\\frac{10\\cdot9\\cdot8}{3\\cdot2\\cdot1}=\\frac{720}{6}=\\boxed{120}.\n\\]",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 1608.293,
+    "usage": {
+      "prompt_tokens": 57,
+      "completion_tokens": 143,
+      "total_tokens": 200,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 57
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": null,
+    "error": null
   }
 ]
