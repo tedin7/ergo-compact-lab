@@ -666,6 +666,41 @@ class TestLevel2Eval(unittest.TestCase):
             srv.shutdown()
             srv.server_close()
 
+    def test_resume_with_task_filter_preserves_other_tasks(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            resp_path = os.path.join(tmpdir, "responses.json")
+            prior_entry = {
+                "task_id": "py_01_two_sum",
+                "suite": "coding",
+                "prompt": "prior prompt",
+                "response": "prior response",
+                "passed": True,
+                "collapsed": False,
+                "elapsed_s": 0.1,
+                "usage": {"prompt_tokens": 10, "completion_tokens": 5, "total_tokens": 15},
+                "finish_reason": "stop",
+                "think_enabled": None,
+                "error": None,
+            }
+            with open(resp_path, "w", encoding="utf-8") as f:
+                json.dump([prior_entry], f)
+
+            run_level2_eval(
+                backend="mock",
+                mock_mode="pass",
+                save_responses=resp_path,
+                resume=True,
+                task_filter=["json_01"],
+            )
+
+            with open(resp_path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+
+            self.assertEqual([item["task_id"] for item in saved], ["py_01_two_sum", "json_01"])
+            self.assertEqual(saved[0], prior_entry)
+            self.assertTrue(saved[1]["passed"])
+            self.assertIsNone(saved[1]["error"])
+
 
 if __name__ == "__main__":
     unittest.main()

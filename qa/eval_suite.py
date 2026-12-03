@@ -1257,13 +1257,17 @@ def run_level2_eval(
         niah_tasks = [t for t in niah_tasks if "niah" in filter_set or t.task_id in filter_set]
 
     resumed_by_id: dict[str, dict[str, Any]] = {}
+    merged_by_id: dict[str, dict[str, Any]] = {}
     if resume and save_responses and os.path.exists(save_responses):
         with open(save_responses, "r", encoding="utf-8") as f:
             prev_entries = json.load(f)
         if isinstance(prev_entries, list):
             for entry in prev_entries:
-                if isinstance(entry, dict) and entry.get("task_id") and not entry.get("error"):
-                    resumed_by_id[str(entry["task_id"])] = entry
+                if isinstance(entry, dict) and entry.get("task_id"):
+                    tid_str = str(entry["task_id"])
+                    merged_by_id[tid_str] = entry
+                    if not entry.get("error"):
+                        resumed_by_id[tid_str] = entry
 
     def generate(task_id: str, prompt: str, enable_thinking: bool | None = None) -> tuple[str, dict[str, Any]]:
         if backend == "mock":
@@ -1318,7 +1322,6 @@ def run_level2_eval(
 
     total_tasks = len(coding_tasks) + len(math_tasks) + len(json_tasks) + len(italian_tasks) + len(niah_tasks)
     collapses: list[dict[str, Any]] = []
-    responses_log: list[dict[str, Any]] = []
     total_usage = {
         "prompt_tokens": 0,
         "completion_tokens": 0,
@@ -1356,7 +1359,7 @@ def run_level2_eval(
             _accumulate_usage(usage)
             status = "PASS" if passed else "FAIL"
             print(f"[qa {task_idx}/{total_tasks}] {tid} RESUMED ({status})", flush=True)
-            responses_log.append(entry)
+            merged_by_id[tid] = entry
             return passed
 
         t0 = time.monotonic()
@@ -1384,7 +1387,7 @@ def run_level2_eval(
 
         usage = meta.get("usage") if isinstance(meta.get("usage"), dict) else {}
         _accumulate_usage(usage)
-        responses_log.append({
+        merged_by_id[tid] = {
             "task_id": tid,
             "suite": suite,
             "prompt": prompt,
@@ -1396,9 +1399,9 @@ def run_level2_eval(
             "finish_reason": meta.get("finish_reason"),
             "think_enabled": enable_thinking,
             "error": error,
-        })
+        }
         if save_responses:
-            _write_json_atomic(save_responses, responses_log)
+            _write_json_atomic(save_responses, list(merged_by_id.values()))
         return passed
 
     # 1. Coding (20)
@@ -1441,7 +1444,7 @@ def run_level2_eval(
     total_passed = coding_passed + math_passed + json_passed + italian_passed + niah_passed
 
     if save_responses:
-        _write_json_atomic(save_responses, responses_log)
+        _write_json_atomic(save_responses, list(merged_by_id.values()))
 
     scores = {
         "coding": coding_passed / len(coding_tasks) if coding_tasks else 0.0,
