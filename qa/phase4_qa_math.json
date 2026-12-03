@@ -1,0 +1,39 @@
+{
+  "passed": false,
+  "backend": "ds4-server",
+  "think_mode": "default",
+  "counts": {
+    "coding": "0/0",
+    "math": "4/4",
+    "think_closure": "4/4",
+    "json": "0/0",
+    "italian": "0/0",
+    "niah": "0/0",
+    "total": "4/4",
+    "collapses": 0
+  },
+  "scores": {
+    "coding": 0.0,
+    "math": 1.0,
+    "think_closure": 1.0,
+    "json": 0.0,
+    "italian": 0.0,
+    "niah": 0.0,
+    "overall": 1.0
+  },
+  "collapses": [],
+  "baseline_diff": {
+    "coding_drop_pp": 95.0,
+    "math_drop_pp": -6.666666666666665,
+    "overall_drop_pp": -9.615384615384615
+  },
+  "failures": [
+    "baseline_regression_coding: -95.00pp > 5.0pp"
+  ],
+  "usage": {
+    "prompt_tokens": 254,
+    "completion_tokens": 756,
+    "total_tokens": 1010
+  },
+  "elapsed_s": 8758.158
+}
