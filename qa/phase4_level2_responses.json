@@ -61,5 +61,47 @@
     "finish_reason": "stop",
     "think_enabled": false,
     "error": null
+  },
+  {
+    "task_id": "it_01",
+    "suite": "italian",
+    "prompt": "Spiega in italiano in almeno 20 parole cos'e la quantizzazione di un modello neurale.",
+    "response": "La quantizzazione di un modello neurale \u00e8 una tecnica che riduce la precisione numerica dei pesi e delle attivazioni, usando meno bit per rappresentarli.",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 639.646,
+    "usage": {
+      "prompt_tokens": 71,
+      "completion_tokens": 35,
+      "total_tokens": 106,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 71
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
+  },
+  {
+    "task_id": "it_05",
+    "suite": "italian",
+    "prompt": "Riassumi in italiano in almeno 20 parole il ruolo del router in una rete MoE.",
+    "response": "Il router in una rete MoE seleziona dinamicamente i moduli esperti pi\u00f9 adatti per ogni input, instradando i dati verso i percorsi specializzati. Questo meccanismo consente di attivare solo una parte del modello, migliorando efficienza computazionale e prestazioni.",
+    "passed": false,
+    "collapsed": false,
+    "elapsed_s": 750.377,
+    "usage": {
+      "prompt_tokens": 70,
+      "completion_tokens": 55,
+      "total_tokens": 125,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 70
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
   }
 ]
