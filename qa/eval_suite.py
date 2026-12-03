@@ -11,6 +11,7 @@ import shlex
 import subprocess
 import sys
 import tempfile
+import time
 import urllib.error
 import urllib.request
 from collections import Counter
@@ -919,14 +920,58 @@ def _build_niah_tasks() -> list[NiahTask]:
 # Backends
 # ---------------------------------------------------------------------------
 
-def _call_ds4(prompt: str, ds4_bin: str, model: str, extra_args: str = "") -> str:
+def _call_ds4(
+    prompt: str,
+    ds4_bin: str,
+    model: str,
+    extra_args: str = "",
+    timeout: int = 300,
+) -> str:
     cmd = [ds4_bin, "--model", model, "--temp", "0", "--prompt", prompt]
     if extra_args:
         cmd.extend(shlex.split(extra_args))
-    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120, check=False)
+    proc = subprocess.run(cmd, capture_output=True, text=True, timeout=timeout, check=False)
     if proc.returncode != 0:
         raise RuntimeError(f"ds4 failed (rc={proc.returncode}): {proc.stderr.strip()}")
     return proc.stdout
+
+
+def _parse_chat_completion_response(data: dict[str, Any]) -> str:
+    """Extract assistant content from an OpenAI-compatible chat completion JSON."""
+    msg = data["choices"][0]["message"]
+    content = msg.get("content") or ""
+    reasoning = msg.get("reasoning_content")
+    if isinstance(reasoning, str) and reasoning.strip():
+        return f"<think>{reasoning}</think>\n{content}"
+    return content
+
+
+def _call_ds4_server(
+    prompt: str,
+    ds4_url: str = "http://127.0.0.1:8080",
+    model: str = "",
+    max_tokens: int = 2048,
+    timeout: int = 300,
+) -> str:
+    url = f"{ds4_url.rstrip('/')}/v1/chat/completions"
+    payload = json.dumps({
+        "model": model or "ergo",
+        "temperature": 0,
+        "max_tokens": max_tokens,
+        "messages": [{"role": "user", "content": prompt}],
+    }).encode("utf-8")
+    req = urllib.request.Request(
+        url,
+        data=payload,
+        headers={"Content-Type": "application/json"},
+        method="POST",
+    )
+    try:
+        with urllib.request.urlopen(req, timeout=timeout) as resp:
+            data = json.loads(resp.read().decode("utf-8"))
+    except urllib.error.URLError as exc:
+        raise RuntimeError(f"ds4-server request failed ({url}): {exc}") from exc
+    return _parse_chat_completion_response(data)
 
 
 def _call_openrouter(prompt: str, model: str = "amazon/ergo-1.0") -> str:
@@ -1129,6 +1174,10 @@ def run_level2_eval(
     model: str = "",
     extra_args: str = "",
     baseline_json: str | None = None,
+    ds4_url: str = "http://127.0.0.1:8080",
+    timeout: int = 300,
+    max_tokens: int = 2048,
+    save_responses: str | None = None,
 ) -> dict[str, Any]:
     """Run all 52 Level 2 tasks against the selected backend."""
     coding_tasks = _build_coding_tasks()
@@ -1175,63 +1224,90 @@ def run_level2_eval(
         if backend == "ds4":
             if not ds4_bin or not model:
                 raise ValueError("--ds4-bin and --model are required for ds4 backend")
-            return _call_ds4(prompt, ds4_bin=ds4_bin, model=model, extra_args=extra_args)
+            return _call_ds4(prompt, ds4_bin=ds4_bin, model=model, extra_args=extra_args, timeout=timeout)
+        if backend == "ds4-server":
+            return _call_ds4_server(
+                prompt,
+                ds4_url=ds4_url,
+                model=model,
+                max_tokens=max_tokens,
+                timeout=timeout,
+            )
         if backend == "openrouter":
             return _call_openrouter(prompt, model=model or "amazon/ergo-1.0")
         raise ValueError(f"Unknown backend: {backend!r}")
 
+    total_tasks = len(coding_tasks) + len(math_tasks) + len(json_tasks) + len(italian_tasks) + len(niah_tasks)
     collapses: list[dict[str, Any]] = []
+    responses_log: list[dict[str, Any]] = []
+    task_idx = 0
 
-    def check_collapse(tid: str, resp: str) -> None:
+    def run_one(suite: str, tid: str, prompt: str, eval_fn: Callable[[str], bool]) -> bool:
+        nonlocal task_idx
+        task_idx += 1
+        t0 = time.monotonic()
+        resp = generate(tid, prompt)
         c = detect_collapse(resp)
         if c["collapsed"]:
             collapses.append({"task_id": tid, "reasons": c["reasons"]})
+        passed = eval_fn(resp)
+        elapsed = time.monotonic() - t0
+        status = "PASS" if passed else "FAIL"
+        print(f"[qa {task_idx}/{total_tasks}] {tid} {status} ({elapsed:.1f}s)", flush=True)
+        responses_log.append({
+            "task_id": tid,
+            "suite": suite,
+            "prompt": prompt,
+            "response": resp,
+            "passed": passed,
+            "collapsed": c["collapsed"],
+            "elapsed_s": round(elapsed, 3),
+        })
+        return passed
 
     # 1. Coding (20)
     coding_passed = 0
     for t in coding_tasks:
-        resp = generate(t.task_id, t.prompt)
-        check_collapse(t.task_id, resp)
-        if _eval_coding_task(t, resp):
+        if run_one("coding", t.task_id, t.prompt, lambda r, task=t: _eval_coding_task(task, r)):
             coding_passed += 1
 
     # 2. Math & Reasoning (15)
     math_passed = 0
     think_clean = 0
     for t in math_tasks:
-        resp = generate(t.task_id, t.prompt)
-        check_collapse(t.task_id, resp)
-        if _check_think_closure(resp):
-            think_clean += 1
-        if _extract_math_answer(resp) == t.expected:
+        def _eval_math(resp: str, task: MathTask = t) -> bool:
+            nonlocal think_clean
+            if _check_think_closure(resp):
+                think_clean += 1
+            return _extract_math_answer(resp) == task.expected
+
+        if run_one("math", t.task_id, t.prompt, _eval_math):
             math_passed += 1
 
     # 3. Strict JSON (10)
     json_passed = 0
     for t in json_tasks:
-        resp = generate(t.task_id, t.prompt)
-        check_collapse(t.task_id, resp)
-        if _eval_json_task(t, resp):
+        if run_one("json", t.task_id, t.prompt, lambda r, task=t: _eval_json_task(task, r)):
             json_passed += 1
 
     # 4. Italian (5)
     italian_passed = 0
     for t in italian_tasks:
-        resp = generate(t.task_id, t.prompt)
-        check_collapse(t.task_id, resp)
-        if _eval_italian_task(t, resp):
+        if run_one("italian", t.task_id, t.prompt, lambda r, task=t: _eval_italian_task(task, r)):
             italian_passed += 1
 
     # 5. Long-context NIAH (2)
     niah_passed = 0
     for t in niah_tasks:
-        resp = generate(t.task_id, t.prompt)
-        check_collapse(t.task_id, resp)
-        if _eval_niah_task(t, resp):
+        if run_one("niah", t.task_id, t.prompt, lambda r, task=t: _eval_niah_task(task, r)):
             niah_passed += 1
 
-    total_tasks = len(coding_tasks) + len(math_tasks) + len(json_tasks) + len(italian_tasks) + len(niah_tasks)
     total_passed = coding_passed + math_passed + json_passed + italian_passed + niah_passed
+
+    if save_responses:
+        os.makedirs(os.path.dirname(os.path.abspath(save_responses)), exist_ok=True)
+        with open(save_responses, "w", encoding="utf-8") as f:
+            json.dump(responses_log, f, indent=2)
 
     scores = {
         "coding": coding_passed / len(coding_tasks),
@@ -1324,9 +1400,13 @@ def main(argv: list[str] | None = None) -> int:
     parser.add_argument("--comp-npz", help="Path to compressed activations .npz (key: h)")
     parser.add_argument("--layer-type", choices=("non_routed", "moe"), default="non_routed")
     # Level 2 args
-    parser.add_argument("--backend", choices=("ds4", "openrouter", "mock"), default="mock")
+    parser.add_argument("--backend", choices=("ds4", "ds4-server", "openrouter", "mock"), default="mock")
     parser.add_argument("--mock-mode", choices=("pass", "degraded", "loop"), default="pass")
     parser.add_argument("--ds4-bin", default="")
+    parser.add_argument("--ds4-url", default="http://127.0.0.1:8080")
+    parser.add_argument("--timeout", type=int, default=300)
+    parser.add_argument("--max-tokens", type=int, default=2048)
+    parser.add_argument("--save-responses", default=None)
     parser.add_argument("--model", default="")
     parser.add_argument("--extra-args", default="")
     parser.add_argument("--baseline-json", default=None)
@@ -1359,6 +1439,10 @@ def main(argv: list[str] | None = None) -> int:
             model=args.model,
             extra_args=args.extra_args,
             baseline_json=args.baseline_json,
+            ds4_url=args.ds4_url,
+            timeout=args.timeout,
+            max_tokens=args.max_tokens,
+            save_responses=args.save_responses,
         )
         _print_level2_table(report)
 

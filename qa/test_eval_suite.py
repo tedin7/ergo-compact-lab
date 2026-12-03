@@ -5,13 +5,19 @@ from __future__ import annotations
 import json
 import os
 import tempfile
+import threading
 import unittest
+from http.server import BaseHTTPRequestHandler, HTTPServer
 
 import numpy as np
 
 from qa.calibration_data import (
+    _C4_IT_CALIBRATION_SNIPPETS,
+    _HOLDOUT_PROSE,
+    build_phase4_token_batches,
     build_token_batches,
     get_calibration_texts,
+    get_calibration_texts_d009,
     get_holdout_texts,
 )
 from qa.eval_suite import (
@@ -19,11 +25,13 @@ from qa.eval_suite import (
     _build_italian_tasks,
     _build_json_tasks,
     _build_niah_tasks,
+    _call_ds4_server,
     _eval_coding_task,
     _eval_italian_task,
     _eval_json_task,
     _eval_niah_task,
     _extract_math_answer,
+    _parse_chat_completion_response,
     detect_collapse,
     evaluate_layer_outputs,
     main as eval_main,
@@ -64,6 +72,39 @@ class TestCalibrationData(unittest.TestCase):
         self.assertEqual(b1["tokenizer_backend"], "fallback")
         np.testing.assert_array_equal(b1["calibration"], b2["calibration"])
         np.testing.assert_array_equal(b1["holdout"], b2["holdout"])
+
+    def test_d009_calibration_and_phase4_batches(self) -> None:
+        d009 = get_calibration_texts_d009()
+        hold = get_holdout_texts()
+        self.assertEqual(len(d009), 100)
+
+        # Verify 20% C4/IT, 25% Math, 55% Code text counts
+        coding_count = sum(1 for t in d009 if ("def " in t or "#include" in t or "__global__" in t))
+        math_count = sum(1 for t in d009 if t.startswith(("Problem:", "Theorem:")))
+        c4_it_count = len(d009) - coding_count - math_count
+        self.assertEqual(c4_it_count, 20)
+        self.assertEqual(math_count, 25)
+        self.assertEqual(coding_count, 55)
+
+        # Verify calibration C4/IT is completely disjoint from holdout prose
+        self.assertTrue(set(_C4_IT_CALIBRATION_SNIPPETS).isdisjoint(set(_HOLDOUT_PROSE)))
+        self.assertTrue(set(d009).isdisjoint(set(hold)))
+
+        p1 = build_phase4_token_batches(None, cal_tokens=8192, holdout_tokens=1024, seq_len=128)
+        p2 = build_phase4_token_batches(None, cal_tokens=8192, holdout_tokens=1024, seq_len=128)
+        self.assertEqual(p1["calibration"].shape, (64, 128))
+        self.assertEqual(p1["holdout"].shape, (8, 128))
+        np.testing.assert_array_equal(p1["calibration"], p2["calibration"])
+        np.testing.assert_array_equal(p1["holdout"], p2["holdout"])
+
+        meta = p1["metadata"]
+        counts = meta["domain_token_counts"]
+        self.assertEqual(counts["c4_it"] + counts["math"] + counts["code"], 8192)
+        self.assertAlmostEqual(meta["domain_ratios"]["c4_it"], 0.20, places=3)
+        self.assertAlmostEqual(meta["domain_ratios"]["math"], 0.25, places=3)
+        self.assertAlmostEqual(meta["domain_ratios"]["code"], 0.55, places=3)
+        self.assertEqual(len(meta["sha256"]), 64)
+        self.assertEqual(sum(p1["token_freq"].values()), 8192)
 
 
 class TestLevel1Eval(unittest.TestCase):
@@ -248,6 +289,76 @@ class TestLevel2Eval(unittest.TestCase):
             _extract_math_answer("<think>work</think>\\boxed{x \\equiv 23 \\pmod{105}}"),
             "23",
         )
+
+    def test_ds4_server_response_parsing_and_http(self) -> None:
+        self.assertEqual(
+            _parse_chat_completion_response({
+                "choices": [{"message": {"content": "42"}}]
+            }),
+            "42",
+        )
+        self.assertEqual(
+            _parse_chat_completion_response({
+                "choices": [{"message": {"reasoning_content": "step 1", "content": "\\boxed{42}"}}]
+            }),
+            "<think>step 1</think>\n\\boxed{42}",
+        )
+
+        captured: list[dict[str, object]] = []
+
+        class _Handler(BaseHTTPRequestHandler):
+            def do_POST(self) -> None:  # noqa: N802
+                length = int(self.headers.get("Content-Length", "0"))
+                body = json.loads(self.rfile.read(length).decode("utf-8"))
+                captured.append({"path": self.path, "body": body})
+                if "with_reasoning" in body["messages"][0]["content"]:
+                    msg = {"reasoning_content": "derived", "content": "final_ans"}
+                else:
+                    msg = {"content": "plain_ans"}
+                resp_bytes = json.dumps({"choices": [{"message": msg}]}).encode("utf-8")
+                self.send_response(200)
+                self.send_header("Content-Type", "application/json")
+                self.send_header("Content-Length", str(len(resp_bytes)))
+                self.end_headers()
+                self.wfile.write(resp_bytes)
+
+            def log_message(self, format: str, *args: object) -> None:  # noqa: A002
+                return
+
+        srv = HTTPServer(("127.0.0.1", 0), _Handler)
+        port = srv.server_address[1]
+        thread = threading.Thread(target=srv.serve_forever, daemon=True)
+        thread.start()
+        try:
+            url = f"http://127.0.0.1:{port}"
+            r1 = _call_ds4_server("hello", ds4_url=url, model="ergo-test", max_tokens=512, timeout=10)
+            r2 = _call_ds4_server("with_reasoning", ds4_url=url, model="", max_tokens=256, timeout=10)
+            self.assertEqual(r1, "plain_ans")
+            self.assertEqual(r2, "<think>derived</think>\nfinal_ans")
+            self.assertEqual(captured[0]["path"], "/v1/chat/completions")
+            self.assertEqual(captured[0]["body"]["model"], "ergo-test")
+            self.assertEqual(captured[0]["body"]["temperature"], 0)
+            self.assertEqual(captured[0]["body"]["max_tokens"], 512)
+            self.assertEqual(captured[1]["body"]["model"], "ergo")
+        finally:
+            srv.shutdown()
+            srv.server_close()
+
+    def test_cli_save_responses(self) -> None:
+        with tempfile.TemporaryDirectory() as tmpdir:
+            resp_path = os.path.join(tmpdir, "responses.json")
+            rc = eval_main([
+                "--level", "2",
+                "--backend", "mock",
+                "--mock-mode", "pass",
+                "--save-responses", resp_path,
+            ])
+            self.assertEqual(rc, 0)
+            self.assertTrue(os.path.exists(resp_path))
+            with open(resp_path, "r", encoding="utf-8") as f:
+                saved = json.load(f)
+            self.assertEqual(len(saved), 52)
+            self.assertTrue(all(item["passed"] for item in saved))
 
 
 if __name__ == "__main__":

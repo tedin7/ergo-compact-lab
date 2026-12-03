@@ -627,6 +627,155 @@ def astar_grid(grid: list[list[int]], start: tuple[int, int], goal: tuple[int, i
                     heapq.heappush(pq, (ng + h(nxt), ng, nxt))
     return -1
 ''',
+    # 25. Binary search tree validation & LCA (Python)
+    '''class TreeNode:
+    def __init__(self, val: int, left: "TreeNode | None" = None, right: "TreeNode | None" = None) -> None:
+        self.val = val
+        self.left = left
+        self.right = right
+
+def is_valid_bst(root: TreeNode | None, lo: int = -(10**18), hi: int = 10**18) -> bool:
+    if root is None:
+        return True
+    if not (lo < root.val < hi):
+        return False
+    return is_valid_bst(root.left, lo, root.val) and is_valid_bst(root.right, root.val, hi)
+
+def lca_bst(root: TreeNode | None, p: int, q: int) -> TreeNode | None:
+    cur = root
+    while cur is not None:
+        if p < cur.val and q < cur.val:
+            cur = cur.left
+        elif p > cur.val and q > cur.val:
+            cur = cur.right
+        else:
+            return cur
+    return None
+''',
+    # 26. Bellman-Ford shortest paths with negative cycle detection (Python)
+    '''def bellman_ford(n: int, edges: list[tuple[int, int, int]], src: int) -> list[int] | None:
+    inf = 10**18
+    dist = [inf] * n
+    dist[src] = 0
+    for _ in range(n - 1):
+        updated = False
+        for u, v, w in edges:
+            if dist[u] != inf and dist[u] + w < dist[v]:
+                dist[v] = dist[u] + w
+                updated = True
+        if not updated:
+            break
+    for u, v, w in edges:
+        if dist[u] != inf and dist[u] + w < dist[v]:
+            return None
+    return dist
+''',
+    # 27. Edit distance Levenshtein with O(m) space (Python)
+    '''def edit_distance(a: str, b: str) -> int:
+    if len(a) < len(b):
+        a, b = b, a
+    prev = list(range(len(b) + 1))
+    for i, ca in enumerate(a, start=1):
+        cur = [i] + [0] * len(b)
+        for j, cb in enumerate(b, start=1):
+            cost = 0 if ca == cb else 1
+            cur[j] = min(prev[j] + 1, cur[j - 1] + 1, prev[j - 1] + cost)
+        prev = cur
+    return prev[-1]
+''',
+    # 28. Fused softmax kernel in CUDA (C/CUDA)
+    '''#include <math.h>
+
+__global__ void row_softmax_f32(const float *x, float *y, int cols) {
+    int row = blockIdx.x;
+    const float *xr = x + row * cols;
+    float *yr = y + row * cols;
+    float max_val = -1e38f;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        max_val = fmaxf(max_val, xr[i]);
+    }
+    __shared__ float s_max;
+    __shared__ float s_sum;
+    if (threadIdx.x == 0) {
+        s_max = max_val;
+        s_sum = 0.0f;
+    }
+    __syncthreads();
+    atomicMax((int *)&s_max, __float_as_int(max_val));
+    __syncthreads();
+    float local_sum = 0.0f;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        float e = expf(xr[i] - s_max);
+        yr[i] = e;
+        local_sum += e;
+    }
+    atomicAdd(&s_sum, local_sum);
+    __syncthreads();
+    float inv_sum = 1.0f / s_sum;
+    for (int i = threadIdx.x; i < cols; i += blockDim.x) {
+        yr[i] *= inv_sum;
+    }
+}
+''',
+    # 29. UTF-8 decoder state machine (C)
+    '''#include <stdbool.h>
+#include <stddef.h>
+#include <stdint.h>
+
+bool utf8_next_codepoint(const uint8_t *buf, size_t len, size_t *pos, uint32_t *out_cp) {
+    if (*pos >= len) return false;
+    uint8_t b0 = buf[*pos];
+    if (b0 < 0x80) {
+        *out_cp = b0;
+        *pos += 1;
+        return true;
+    }
+    if ((b0 & 0xE0) == 0xC0 && *pos + 1 < len) {
+        uint8_t b1 = buf[*pos + 1];
+        if ((b1 & 0xC0) != 0x80) return false;
+        *out_cp = ((uint32_t)(b0 & 0x1F) << 6) | (uint32_t)(b1 & 0x3F);
+        *pos += 2;
+        return *out_cp >= 0x80;
+    }
+    if ((b0 & 0xF0) == 0xE0 && *pos + 2 < len) {
+        uint8_t b1 = buf[*pos + 1], b2 = buf[*pos + 2];
+        if ((b1 & 0xC0) != 0x80 || (b2 & 0xC0) != 0x80) return false;
+        *out_cp = ((uint32_t)(b0 & 0x0F) << 12) | ((uint32_t)(b1 & 0x3F) << 6) | (uint32_t)(b2 & 0x3F);
+        *pos += 3;
+        return *out_cp >= 0x800;
+    }
+    return false;
+}
+''',
+    # 30. Consistent hashing ring (Python)
+    '''import bisect
+import hashlib
+
+class ConsistentHashRing:
+    def __init__(self, replicas: int = 64) -> None:
+        self.replicas = replicas
+        self._keys: list[int] = []
+        self._nodes: dict[int, str] = {}
+
+    def _hash(self, key: str) -> int:
+        return int.from_bytes(hashlib.blake2b(key.encode("utf-8"), digest_size=8).digest(), "big")
+
+    def add_node(self, node: str) -> None:
+        for r in range(self.replicas):
+            h = self._hash(f"{node}#{r}")
+            if h not in self._nodes:
+                bisect.insort(self._keys, h)
+                self._nodes[h] = node
+
+    def get_node(self, item: str) -> str | None:
+        if not self._keys:
+            return None
+        h = self._hash(item)
+        idx = bisect.bisect_left(self._keys, h)
+        if idx == len(self._keys):
+            idx = 0
+        return self._nodes[self._keys[idx]]
+''',
 ]
 
 # 30% Math & reasoning corpus: combinatorics, algebra, number theory, logic, proofs
@@ -700,6 +849,176 @@ _MATH_REASONING_SNIPPETS: list[str] = [
         "Reasoning: Characteristic equation r^2 - 5r + 6 = 0 factors as (r - 2)(r - 3) = 0. "
         "General solution: a_n = A * 2^n + B * 3^n. Using a_0 = 1 -> A + B = 1; a_1 = 4 -> 2A + 3B = 4. "
         "Solving gives B = 2, A = -1, so a_n = 2 * 3^n - 2^n."
+    ),
+    # 11. Extended Euclidean algorithm & modular inverse
+    (
+        "Problem: Find the modular inverse of 17 modulo 43.\n"
+        "Reasoning: Apply the Euclidean algorithm: 43 = 2 * 17 + 9; 17 = 1 * 9 + 8; 9 = 1 * 8 + 1. "
+        "Back-substituting: 1 = 9 - 8 = 9 - (17 - 9) = 2 * 9 - 17 = 2 * (43 - 2 * 17) - 17 = 2 * 43 - 5 * 17. "
+        "Thus -5 * 17 ≡ 1 (mod 43), so the inverse is 43 - 5 = 38. Check: 17 * 38 = 646 = 15 * 43 + 1."
+    ),
+    # 12. Inclusion-Exclusion for derangements
+    (
+        "Problem: How many permutations of 5 elements have no fixed points (derangements D_5)?\n"
+        "Reasoning: By Inclusion-Exclusion, D_n = n! * sum_{k=0}^n (-1)^k / k!. "
+        "For n = 5: D_5 = 120 * (1 - 1 + 1/2 - 1/6 + 1/24 - 1/120) = 60 - 20 + 5 - 1 = 44."
+    ),
+    # 13. Cauchy-Schwarz inequality
+    (
+        "Problem: If a^2 + b^2 + c^2 = 12, find the maximum value of a + 2b + 2c.\n"
+        "Reasoning: By Cauchy-Schwarz, (a + 2b + 2c)^2 <= (1^2 + 2^2 + 2^2)(a^2 + b^2 + c^2) = 9 * 12 = 108. "
+        "Taking square roots gives |a + 2b + 2c| <= sqrt(108) = 6 * sqrt(3), achieved when (a, b, c) is proportional to (1, 2, 2)."
+    ),
+    # 14. Expectation of geometric distribution
+    (
+        "Problem: A fair six-sided die is rolled until a 6 appears. Find the expected number of rolls.\n"
+        "Reasoning: Let E be the expected number of rolls. On the first roll, with probability 1/6 we stop in 1 roll; "
+        "with probability 5/6 we use 1 roll and restart, giving E = 1 + (5/6) * E. "
+        "Solving (1/6) * E = 1 yields E = 6 rolls."
+    ),
+    # 15. Graph theory: Euler's formula for planar graphs
+    (
+        "Problem: A connected planar simple graph has 8 vertices and all faces are triangles. How many edges does it have?\n"
+        "Reasoning: Each face has 3 edges and each edge borders 2 faces, so 3F = 2E, hence F = 2E / 3. "
+        "By Euler's formula, V - E + F = 2 -> 8 - E + 2E / 3 = 2 -> E / 3 = 6 -> E = 18 edges."
+    ),
+    # 16. Definite integral by symmetry
+    (
+        "Problem: Evaluate I = integral from 0 to pi/2 of sin^2(x) dx.\n"
+        "Reasoning: Substituting u = pi/2 - x gives I = integral from 0 to pi/2 of cos^2(x) dx. "
+        "Adding both forms: 2I = integral from 0 to pi/2 of (sin^2(x) + cos^2(x)) dx = integral from 0 to pi/2 of 1 dx = pi/2. "
+        "Therefore I = pi/4."
+    ),
+    # 17. Vieta's formulas
+    (
+        "Problem: Let r1, r2, r3 be roots of x^3 - 6x^2 + 11x - 6 = 0. Compute r1^2 + r2^2 + r3^2.\n"
+        "Reasoning: By Vieta's formulas, r1 + r2 + r3 = 6 and r1*r2 + r2*r3 + r3*r1 = 11. "
+        "Using the identity (r1 + r2 + r3)^2 = r1^2 + r2^2 + r3^2 + 2(r1*r2 + r2*r3 + r3*r1), "
+        "we obtain r1^2 + r2^2 + r3^2 = 36 - 22 = 14."
+    ),
+    # 18. Markov chain stationary distribution
+    (
+        "Problem: A 2-state Markov chain has transition matrix P = [[0.7, 0.3], [0.4, 0.6]]. Find the stationary distribution pi.\n"
+        "Reasoning: We need pi * P = pi and pi_1 + pi_2 = 1. From 0.7 pi_1 + 0.4 pi_2 = pi_1, we get 0.3 pi_1 = 0.4 pi_2, "
+        "so pi_1 / pi_2 = 4 / 3. Normalizing gives pi = (4/7, 3/7)."
+    ),
+    # 19. Generating functions for Fibonacci numbers
+    (
+        "Problem: Derive the generating function F(x) = sum_{n>=0} F_n x^n with F_0 = 0, F_1 = 1, F_n = F_{n-1} + F_{n-2}.\n"
+        "Reasoning: Multiply F_n = F_{n-1} + F_{n-2} by x^n and sum over n >= 2: "
+        "F(x) - x = x F(x) + x^2 F(x). Rearranging gives F(x)(1 - x - x^2) = x, so F(x) = x / (1 - x - x^2)."
+    ),
+    # 20. Determinant of a 3x3 Vandermonde matrix
+    (
+        "Problem: Compute the determinant of V = [[1, 2, 4], [1, 3, 9], [1, 5, 25]].\n"
+        "Reasoning: This is a Vandermonde matrix with nodes x1 = 2, x2 = 3, x3 = 5. "
+        "Its determinant is (x2 - x1)(x3 - x1)(x3 - x2) = (3 - 2)(5 - 2)(5 - 3) = 1 * 3 * 2 = 6."
+    ),
+]
+
+# 20% C4-like English prose + Italian prose/technical corpus (strictly disjoint from _HOLDOUT_PROSE)
+_C4_IT_CALIBRATION_SNIPPETS: list[str] = [
+    # English general prose & technical exposition (10)
+    (
+        "Modern distributed storage engines separate metadata coordination from bulk block replication. "
+        "When a client writes an object, the coordinator assigns a sequence of storage nodes using a "
+        "consistent ring while asynchronous background scrubbers verify checksums across cold partitions."
+    ),
+    (
+        "During the late nineteenth century, municipal waterworks adopted cast-iron mains and slow sand "
+        "filtration beds to curb waterborne disease. Engineers calibrated head loss across gravel layers "
+        "so gravity-fed reservoirs could maintain steady pressure throughout growing industrial districts."
+    ),
+    (
+        "Soil microbiologists studying temperate forests have found that fungal hyphae exchange phosphorus "
+        "and nitrogen between neighboring root systems in response to seasonal shade. Measuring carbon "
+        "isotopes in fallen needles reveals how deeply underground networks buffer drought stress."
+    ),
+    (
+        "A well-designed command-line profiler samples stack frames at fixed intervals without pausing "
+        "worker threads for long periods. By aggregating instruction pointers offline, developers isolate "
+        "cache-miss hotspots and lock contention without distorting the timing of short-lived requests."
+    ),
+    (
+        "In typographic history, punchcutters carved steel letterforms at actual reading size before "
+        "striking copper matrices for molten lead casting. Subtle optical compensations in ink traps and "
+        "ascender weights kept dense newspaper columns legible on coarse, absorbent rag paper."
+    ),
+    (
+        "High-altitude weather balloons carry radiosondes that transmit temperature, humidity, and GPS "
+        "wind vectors every second as they ascend past the tropopause. Those vertical profiles anchor "
+        "numerical forecast models before dawn over oceanic regions lacking radar coverage."
+    ),
+    (
+        "Battery management controllers balance series-connected lithium cells by bleeding milliamps from "
+        "higher-voltage modules during the final stage of charging. Accurate state-of-charge estimation "
+        "combines coulomb counting with open-circuit voltage curves measured across ambient temperatures."
+    ),
+    (
+        "Museum conservators inspecting oil paintings under raking light can distinguish original "
+        "brushwork from later varnish repairs. Multispectral infrared reflectography penetrates upper "
+        "pigment glazes to reveal charcoal underdrawings and compositional changes made on the canvas."
+    ),
+    (
+        "Relational query planners estimate join selectivity using histograms and hyperloglog sketches "
+        "collected on indexed columns. When skewed keys invalidate independence assumptions, adaptive "
+        "execution switches from broadcast hash joins to partitioned merge joins mid-flight."
+    ),
+    (
+        "Botanical seed banks dry agricultural accessions to low moisture content before sealing them "
+        "in laminated foil pouches at minus twenty degrees Celsius. Periodic germination tests on small "
+        "subsamples ensure heirloom cereal varieties remain viable across multi-decade storage."
+    ),
+    # Italian prose & technical text (10)
+    (
+        "La progettazione di un sistema di telemetria industriale richiede protocolli compatti e tolleranti "
+        "alle interruzioni temporanee della rete cellulare. I nodi periferici memorizzano le misure in "
+        "buffer circolari locali e inviano pacchetti compressi non appena il collegamento torna stabile."
+    ),
+    (
+        "Nelle biblioteche storiche italiane la catalogazione dei manoscritti cinquecenteschi integra "
+        "descrizioni paleografiche con riproduzioni digitali ad alta fedelta. Gli studiosi possono cosi "
+        "confrontare filigrane e legature a distanza senza esporre i volumi originali alla luce diretta."
+    ),
+    (
+        "L'ottimizzazione dei consumi energetici nei centri di calcolo passa attraverso il raffreddamento "
+        "a liquido diretto sui processori e il recupero del calore residuo per il teleriscaldamento urbano. "
+        "Sensori termici distribuiti regolano la portata delle pompe in base al carico computazionale."
+    ),
+    (
+        "Durante la vendemmia nelle colline del Piemonte, la raccolta manuale nelle ore fresche del "
+        "mattino preserva gli aromi primari delle uve prima della pressatura soffice. Il controllo "
+        "della temperatura in cantina guida una fermentazione lenta e regolare nei tini di acciaio."
+    ),
+    (
+        "I sistemi di segnalamento ferroviario digitale scambiano messaggi autenticati tra i treni e le "
+        "stazioni di controllo per calcolare dinamicamente le distanze di frenatura. Questa architettura "
+        "aumenta la capacita della linea mantenendo margini di sicurezza elevati anche con visibilita ridotta."
+    ),
+    (
+        "Nella lavorazione della ceramica artigianale, la scelta dell'argilla e la curva di cottura nel "
+        "forno determinano la resistenza meccanica e la vetrificazione dello smalto. Piccole variazioni "
+        "di ossigeno nella camera di combustione modificano le sfumature cromatiche dei manufatti."
+    ),
+    (
+        "L'analisi acustica degli edifici storici consente di individuare cavita nascoste e distacchi "
+        "di intonaco senza eseguire saggi invasivi sulle superfici affrescate. Trasduttori a bassa "
+        "frequenza registrano la risposta elastica delle murature lungo griglie di misura regolari."
+    ),
+    (
+        "Le cooperative agricole di montagna stanno sperimentando sensori di umidita del suolo alimentati "
+        "a energia solare per programmare l'irrigazione a goccia nei frutteti terrazzati. Ridurre gli "
+        "sprechi idrici diventa essenziale durante le estati caratterizzate da precipitazioni irregolari."
+    ),
+    (
+        "Nel calcolo parallelo su architetture eterogenee, la sovrapposizione tra trasferimenti di memoria "
+        "e calcolo sui core vettoriali riduce i tempi morti della pipeline. Profilare i flussi asincroni "
+        "permette di individuare immediatamente eventuali sincronizzazioni superflue tra host e dispositivo."
+    ),
+    (
+        "I sentieri costieri della Liguria attraversano terrazzamenti sorretti da muretti a secco costruiti "
+        "nel corso di secoli con pietra locale. La manutenzione periodica di queste opere drena le acque "
+        "piovane e protegge i versanti ripidi dall'erosione durante i temporali autunnali."
     ),
 ]
 
@@ -778,6 +1097,20 @@ def get_calibration_texts() -> list[str]:
     return combined
 
 
+def get_calibration_texts_d009() -> list[str]:
+    """Return balanced calibration corpus in exact 20% C4/IT, 25% Math, 55% Code ratio."""
+    # 100 items total: 20 C4/IT, 25 Math, 55 Code, interleaved in 5 blocks of 20 (4 + 5 + 11)
+    c4_it = [_C4_IT_CALIBRATION_SNIPPETS[i % len(_C4_IT_CALIBRATION_SNIPPETS)] for i in range(20)]
+    math = [_MATH_REASONING_SNIPPETS[i % len(_MATH_REASONING_SNIPPETS)] for i in range(25)]
+    coding = [_CODING_SNIPPETS[i % len(_CODING_SNIPPETS)] for i in range(55)]
+    combined: list[str] = []
+    for blk in range(5):
+        combined.extend(c4_it[blk * 4 : (blk + 1) * 4])
+        combined.extend(math[blk * 5 : (blk + 1) * 5])
+        combined.extend(coding[blk * 11 : (blk + 1) * 11])
+    return combined
+
+
 def get_holdout_texts() -> list[str]:
     """Return separate hold-out corpus (English prose + Italian text)."""
     return list(_HOLDOUT_PROSE)
@@ -818,25 +1151,15 @@ def _texts_to_batches(
     return arr.reshape(n_batches, seq_len)
 
 
-def build_token_batches(
-    tokenizer_json_path: str | None = None,
-    seq_len: int = 256,
-    n_cal: int = 64,
-    n_holdout: int = 16,
-) -> dict[str, Any]:
-    """Build calibration and hold-out token batches of shape (N, seq_len).
-
-    Uses `tokenizers.Tokenizer.from_file(tokenizer_json_path)` when `tokenizers`
-    is installed and `tokenizer_json_path` is provided; otherwise uses a
-    deterministic byte/subword-hash fallback.
-    """
+def _resolve_encode_fn(tokenizer_json_path: str | None = None) -> tuple[Any, str, int]:
+    """Resolve tokenizer encode function, backend name, and vocab size."""
     backend = "fallback"
     vocab_size = 4096
 
     def fallback_fn(text: str) -> list[int]:
         return _fallback_encode(text, vocab_size=vocab_size)
 
-    encode_fn = fallback_fn
+    encode_fn: Any = fallback_fn
 
     if tokenizer_json_path is not None:
         try:
@@ -853,12 +1176,135 @@ def build_token_batches(
         except ImportError:
             pass
 
+    return encode_fn, backend, vocab_size
+
+
+def _texts_to_token_stream(texts: list[str], budget: int, encode_fn: Any) -> list[int]:
+    """Encode texts into a token stream of exact length `budget`."""
+    stream: list[int] = []
+    for t in texts:
+        stream.extend(encode_fn(t))
+        stream.append(10)  # newline separator
+        if len(stream) >= budget:
+            break
+    if not stream:
+        raise ValueError("Cannot build token stream from empty corpus")
+    while len(stream) < budget:
+        stream.extend(stream[: budget - len(stream)])
+    return stream[:budget]
+
+
+def build_token_batches(
+    tokenizer_json_path: str | None = None,
+    seq_len: int = 256,
+    n_cal: int = 64,
+    n_holdout: int = 16,
+) -> dict[str, Any]:
+    """Build calibration and hold-out token batches of shape (N, seq_len).
+
+    Uses `tokenizers.Tokenizer.from_file(tokenizer_json_path)` when `tokenizers`
+    is installed and `tokenizer_json_path` is provided; otherwise uses a
+    deterministic byte/subword-hash fallback.
+    """
+    encode_fn, backend, vocab_size = _resolve_encode_fn(tokenizer_json_path)
+
     cal_batches = _texts_to_batches(get_calibration_texts(), seq_len, n_cal, encode_fn)
     holdout_batches = _texts_to_batches(get_holdout_texts(), seq_len, n_holdout, encode_fn)
 
     return {
         "calibration": cal_batches,
         "holdout": holdout_batches,
+        "tokenizer_backend": backend,
+        "vocab_size": vocab_size,
+    }
+
+
+def build_phase4_token_batches(
+    tokenizer_json_path: str | None = None,
+    cal_tokens: int = 8192,
+    holdout_tokens: int = 1024,
+    seq_len: int = 128,
+) -> dict[str, Any]:
+    """Build Phase 4 calibration (0.20 C4/IT : 0.25 Math : 0.55 Code) and hold-out batches.
+
+    Every calibration sequence of length `seq_len` interleaves tokens from the
+    three domains in the target 0.20 : 0.25 : 0.55 ratio, while matching the
+    exact domain token budgets across the full calibration tensor.
+    """
+    if seq_len <= 0:
+        raise ValueError(f"seq_len must be positive, got {seq_len}")
+    if cal_tokens <= 0 or cal_tokens % seq_len != 0:
+        raise ValueError(f"cal_tokens ({cal_tokens}) must be a positive multiple of seq_len ({seq_len})")
+    if holdout_tokens <= 0 or holdout_tokens % seq_len != 0:
+        raise ValueError(f"holdout_tokens ({holdout_tokens}) must be a positive multiple of seq_len ({seq_len})")
+
+    n_cal_seqs = cal_tokens // seq_len
+    n_hold_seqs = holdout_tokens // seq_len
+    encode_fn, backend, vocab_size = _resolve_encode_fn(tokenizer_json_path)
+
+    c4_it_budget = round(0.20 * cal_tokens)
+    math_budget = round(0.25 * cal_tokens)
+    code_budget = cal_tokens - c4_it_budget - math_budget
+
+    c4_stream = _texts_to_token_stream(_C4_IT_CALIBRATION_SNIPPETS, c4_it_budget, encode_fn)
+    math_stream = _texts_to_token_stream(_MATH_REASONING_SNIPPETS, math_budget, encode_fn)
+    code_stream = _texts_to_token_stream(_CODING_SNIPPETS, code_budget, encode_fn)
+
+    cal_rows: list[list[int]] = []
+    c4_off = 0
+    m_off = 0
+    cd_off = 0
+    for i in range(n_cal_seqs):
+        next_c4 = round((i + 1) * c4_it_budget / n_cal_seqs)
+        next_m = round((i + 1) * math_budget / n_cal_seqs)
+        take_c4 = next_c4 - c4_off
+        take_m = next_m - m_off
+        take_cd = seq_len - take_c4 - take_m
+
+        row = (
+            c4_stream[c4_off : c4_off + take_c4]
+            + math_stream[m_off : m_off + take_m]
+            + code_stream[cd_off : cd_off + take_cd]
+        )
+        cal_rows.append(row)
+        c4_off = next_c4
+        m_off = next_m
+        cd_off += take_cd
+
+    cal_batches = np.asarray(cal_rows, dtype=np.int64)
+    holdout_batches = _texts_to_batches(get_holdout_texts(), seq_len, n_hold_seqs, encode_fn)
+
+    unique_ids, counts = np.unique(cal_batches, return_counts=True)
+    token_freq = {int(tid): int(cnt) for tid, cnt in zip(unique_ids.tolist(), counts.tolist())}
+
+    metadata = {
+        "cal_tokens": cal_tokens,
+        "holdout_tokens": holdout_tokens,
+        "seq_len": seq_len,
+        "n_cal_seqs": n_cal_seqs,
+        "n_holdout_seqs": n_hold_seqs,
+        "domain_token_counts": {
+            "c4_it": c4_it_budget,
+            "math": math_budget,
+            "code": code_budget,
+        },
+        "domain_ratios": {
+            "c4_it": c4_it_budget / cal_tokens,
+            "math": math_budget / cal_tokens,
+            "code": code_budget / cal_tokens,
+        },
+        "sha256": hashlib.sha256(cal_batches.tobytes()).hexdigest(),
+        "holdout_sha256": hashlib.sha256(holdout_batches.tobytes()).hexdigest(),
+        "unique_tokens": len(token_freq),
+        "tokenizer_backend": backend,
+        "vocab_size": vocab_size,
+    }
+
+    return {
+        "calibration": cal_batches,
+        "holdout": holdout_batches,
+        "token_freq": token_freq,
+        "metadata": metadata,
         "tokenizer_backend": backend,
         "vocab_size": vocab_size,
     }
