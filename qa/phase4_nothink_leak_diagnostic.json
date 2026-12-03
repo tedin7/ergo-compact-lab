@@ -1,0 +1,65 @@
+[
+  {
+    "task_id": "py_01_two_sum",
+    "suite": "coding",
+    "prompt": "Write Python function `two_sum(nums, target)` returning indices `(i, j)` with `i < j` such that `nums[i] + nums[j] == target`.",
+    "response": "```python\ndef two_sum(nums, target):\n    seen = {}\n    for j, num in enumerate(nums):\n        i = seen.get(target - num)\n        if i is not None:\n            return (i, j)\n        seen[num] = j\n    return None\n```\n\nThis runs in O(n) time and returns the first pair found, or `None` if no pair exists.",
+    "passed": true,
+    "collapsed": false,
+    "elapsed_s": 1638.765,
+    "usage": {
+      "prompt_tokens": 89,
+      "completion_tokens": 95,
+      "total_tokens": 184,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 89
+      }
+    },
+    "finish_reason": "stop",
+    "think_enabled": false,
+    "error": null
+  },
+  {
+    "task_id": "py_03_valid_parens",
+    "suite": "coding",
+    "prompt": "Write Python function `is_valid_brackets(s)` checking balanced `()[]{}` brackets.",
+    "response": "I'll respond to the user's request: \"Write Python function `is_valid_brackets(s)` checking balanced `()[]{}` brackets.\" I need to provide code. I should think about the requirements: a balanced-brackets function likely uses a stack. I need to write a Python function checking balanced ()[]{} brackets. It should be concise, with code and perhaps a docstring and examples. I need to ensure the empty string is true, a closing mismatch is false, and only brackets are considered? I could mention that it assumes the string consists of brackets or that any characters are ignored? The user likely expects the standard valid-parentheses problem across all three types. I need to provide a function with a mapping and a stack. I could include type hints. I need to avoid overexplaining. Perhaps code only plus a brief explanation. I need to decide whether to",
+    "passed": false,
+    "collapsed": false,
+    "elapsed_s": 2310.22,
+    "usage": {
+      "prompt_tokens": 69,
+      "completion_tokens": 180,
+      "total_tokens": 249,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 69
+      }
+    },
+    "finish_reason": "length",
+    "think_enabled": false,
+    "error": null
+  },
+  {
+    "task_id": "py_05_coin_change",
+    "suite": "coding",
+    "prompt": "Write Python function `min_coins(coins, amount)` returning minimum coins to make `amount`, or -1 if impossible.",
+    "response": "I'll respond with a Python function min_coins(coins, amount) that returns the minimum number of coins to make amount, or -1 if impossible. I'll provide code, perhaps using DP. I'll think about the requirements: denominations are likely positive ints, and the coin supply is unlimited. I'll write a concise, correct function with type hints and a docstring, and maybe an example. The user asks me to write a Python function. I'll respond with code. I could use bottom-up DP in O(amount * len(coins)) time and O(amount) space. I'll handle amount 0 by returning 0, and an impossible case by returning -1. What about negative amounts? I could mention that. Coin values are positive. I'll avoid overexplaining. I'll make sure the minimum number of coins",
+    "passed": false,
+    "collapsed": false,
+    "elapsed_s": 2294.409,
+    "usage": {
+      "prompt_tokens": 75,
+      "completion_tokens": 180,
+      "total_tokens": 255,
+      "prompt_tokens_details": {
+        "cached_tokens": 0,
+        "cache_write_tokens": 75
+      }
+    },
+    "finish_reason": "length",
+    "think_enabled": false,
+    "error": null
+  }
+]
