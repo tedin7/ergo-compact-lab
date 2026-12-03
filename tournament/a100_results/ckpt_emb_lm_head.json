@@ -1,0 +1,97 @@
+{
+  "shard_id": "emb_lm_head",
+  "elapsed_s": 19.52,
+  "tok_embeddings": {
+    "BF16": {
+      "cos_cal": 0.999999,
+      "cos_hold": 0.999999,
+      "rel_l2": 3e-06,
+      "sqnr_db": 55.523,
+      "p999_rel_err": 0.003762,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": -0.0,
+      "passes_gate": true,
+      "failures": []
+    },
+    "Q8_0": {
+      "cos_cal": 0.999975,
+      "cos_hold": 0.999983,
+      "rel_l2": 5e-05,
+      "sqnr_db": 43.046,
+      "p999_rel_err": 0.999953,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": -8e-06,
+      "passes_gate": true,
+      "failures": []
+    },
+    "Q4_K": {
+      "cos_cal": 0.99627,
+      "cos_hold": 0.996941,
+      "rel_l2": 0.007469,
+      "sqnr_db": 21.267,
+      "p999_rel_err": 83.760941,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": -0.000671,
+      "passes_gate": true,
+      "failures": []
+    }
+  },
+  "lm_head": {
+    "BF16": {
+      "cos_cal": 1.0,
+      "cos_hold": 1.0,
+      "rel_l2": 0.0,
+      "sqnr_db": 387.208,
+      "p999_rel_err": 0.0,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.0,
+      "passes_gate": true,
+      "failures": [],
+      "top1_agreement": 1.0,
+      "top5_agreement": 1.0,
+      "extra_bytes_mb": 0.0
+    },
+    "Q8_0": {
+      "cos_cal": 0.999985,
+      "cos_hold": 0.999985,
+      "rel_l2": 3e-05,
+      "sqnr_db": 45.186,
+      "p999_rel_err": 3.484226,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": -1e-06,
+      "passes_gate": true,
+      "failures": [],
+      "top1_agreement": 1.0,
+      "top5_agreement": 0.9859,
+      "extra_bytes_mb": 0.0
+    },
+    "Q4_K": {
+      "cos_cal": 0.997406,
+      "cos_hold": 0.997276,
+      "rel_l2": 0.005134,
+      "sqnr_db": 22.895,
+      "p999_rel_err": 45.746475,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.000131,
+      "passes_gate": true,
+      "failures": [],
+      "top1_agreement": 0.9375,
+      "top5_agreement": 0.8734,
+      "extra_bytes_mb": 0.0
+    },
+    "Q4_K_1pct_outlier_BF16": {
+      "cos_cal": 0.997465,
+      "cos_hold": 0.997337,
+      "rel_l2": 0.005019,
+      "sqnr_db": 22.994,
+      "p999_rel_err": 45.32125,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.000128,
+      "passes_gate": true,
+      "failures": [],
+      "top1_agreement": 0.9453,
+      "top5_agreement": 0.8906,
+      "extra_bytes_mb": 30.86
+    }
+  }
+}

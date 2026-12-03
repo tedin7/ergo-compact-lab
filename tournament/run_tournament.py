@@ -48,6 +48,8 @@ from .compressors import (
     compress_reap,
     compress_slbf,
     dense_ffn_forward,
+    eval_ream_moe_forward,
+    eval_slbf_moe_forward,
     measure_relu2_sparsity,
     moe_ffn_forward,
     orient_gate_kernel,
@@ -405,40 +407,124 @@ def evaluate_emb_lm_head(
     hold_ids: np.ndarray,
     cfg: Dict[str, Any],
     device: Optional[str],
+    lm_chunk_rows: int = 16384,
 ) -> Tuple[Dict[str, Any], Any, Any]:
     dim = cfg["hidden_size"]
     vocab = cfg["vocab_size"]
-    tok_emb = to_compute(orient_linear(tensors["tok_embeddings.weight"], dim, vocab), device)
-    lm_head = to_compute(orient_linear(tensors["output.weight"], dim, vocab), device)
+    # Keep full 262144 x 8192 matrices on CPU BF16
+    tok_emb_cpu = orient_linear(tensors["tok_embeddings.weight"], dim, vocab)
+    lm_head_cpu = orient_linear(tensors["output.weight"], dim, vocab)
 
-    if torch is not None and isinstance(tok_emb, torch.Tensor):
-        c_idx = torch.as_tensor(cal_ids, device=tok_emb.device, dtype=torch.long)
-        h_idx = torch.as_tensor(hold_ids, device=tok_emb.device, dtype=torch.long)
-        x_cal = tok_emb[c_idx]
-        x_hold = tok_emb[h_idx]
+    # tok_embeddings: Q8_0/Q4_K are row-independent, so only quantize unique rows in cal+hold
+    all_ids = np.unique(np.concatenate([cal_ids, hold_ids]))
+    c_pos = np.searchsorted(all_ids, cal_ids)
+    h_pos = np.searchsorted(all_ids, hold_ids)
+
+    is_t = torch is not None and isinstance(tok_emb_cpu, torch.Tensor)
+    if is_t:
+        u_idx = torch.as_tensor(all_ids, device=tok_emb_cpu.device, dtype=torch.long)
+        tok_sub = to_compute(tok_emb_cpu[u_idx], device)
+        c_sub_idx = torch.as_tensor(c_pos, device=tok_sub.device, dtype=torch.long)
+        h_sub_idx = torch.as_tensor(h_pos, device=tok_sub.device, dtype=torch.long)
     else:
-        x_cal = tok_emb[cal_ids]
-        x_hold = tok_emb[hold_ids]
+        tok_sub = to_compute(tok_emb_cpu[all_ids], device)
+        c_sub_idx = c_pos
+        h_sub_idx = h_pos
+
+    x_cal = tok_sub[c_sub_idx]
+    x_hold = tok_sub[h_sub_idx]
 
     axis1_emb = {}
     for label, qtype in (("Q8_0", "Q8_0"), ("Q4_K", "Q4_K")):
-        emb_q = quantize_dequantize(tok_emb, qtype)
-        if torch is not None and isinstance(emb_q, torch.Tensor):
-            xc_q, xh_q = emb_q[c_idx], emb_q[h_idx]
-        else:
-            xc_q, xh_q = emb_q[cal_ids], emb_q[hold_ids]
-        axis1_emb[label] = _eval_qa(x_cal, xc_q, "non_routed", x_hold, xh_q)
+        sub_q = quantize_dequantize(tok_sub, qtype)
+        axis1_emb[label] = _eval_qa(x_cal, sub_q[c_sub_idx], "non_routed", x_hold, sub_q[h_sub_idx])
+        del sub_q
+    del tok_sub
 
-    y_ref_cal = x_cal @ lm_head.T
-    y_ref_hold = x_hold @ lm_head.T
-    axis1_lm = {}
-    for label, qtype, use_out in (
-        ("Q8_0", "Q8_0", False),
-        ("Q4_K", "Q4_K", False),
-        ("Q4_K+outlier1pct", "Q4_K", True),
-    ):
-        w_q = quantize_with_outlier_split(lm_head, qtype, outlier_frac=0.01).weight if use_out else quantize_dequantize(lm_head, qtype)
-        axis1_lm[label] = _eval_qa(y_ref_cal, x_cal @ w_q.T, "non_routed", y_ref_hold, x_hold @ w_q.T)
+    # lm_head: evaluate x @ w.T in row chunks of `lm_chunk_rows` on GPU + compute row L2 norms
+    if torch is not None and isinstance(x_cal, torch.Tensor):
+        y_ref_cal = torch.empty((x_cal.shape[0], vocab), dtype=torch.float32, device=x_cal.device)
+        y_ref_hold = torch.empty((x_hold.shape[0], vocab), dtype=torch.float32, device=x_hold.device)
+        row_norms = torch.empty((vocab,), dtype=torch.float32, device=x_cal.device)
+        for start in range(0, vocab, lm_chunk_rows):
+            end = min(start + lm_chunk_rows, vocab)
+            w_chunk = to_compute(lm_head_cpu[start:end], device)
+            y_ref_cal[:, start:end] = x_cal @ w_chunk.T
+            y_ref_hold[:, start:end] = x_hold @ w_chunk.T
+            row_norms[start:end] = w_chunk.square().sum(dim=1)
+            del w_chunk
+
+        k_out = max(1, int(round(vocab * 0.01)))
+        _, top_idx = torch.topk(row_norms, min(k_out, vocab), largest=True, sorted=False)
+        is_outlier = torch.zeros((vocab,), dtype=torch.bool, device=x_cal.device)
+        is_outlier[top_idx] = True
+        del row_norms, top_idx
+
+        axis1_lm = {}
+        for label, qtype, use_out in (
+            ("Q8_0", "Q8_0", False),
+            ("Q4_K", "Q4_K", False),
+            ("Q4_K+outlier1pct", "Q4_K", True),
+        ):
+            yc = torch.empty_like(y_ref_cal)
+            yh = torch.empty_like(y_ref_hold)
+            for start in range(0, vocab, lm_chunk_rows):
+                end = min(start + lm_chunk_rows, vocab)
+                w_chunk = to_compute(lm_head_cpu[start:end], device)
+                if use_out:
+                    cmask = is_outlier[start:end]
+                    wq_chunk = torch.empty_like(w_chunk)
+                    if cmask.any():
+                        wq_chunk[cmask] = w_chunk[cmask].to(torch.bfloat16).to(torch.float32)
+                    if (~cmask).any():
+                        wq_chunk[~cmask] = quantize_dequantize(w_chunk[~cmask], qtype)
+                else:
+                    wq_chunk = quantize_dequantize(w_chunk, qtype)
+                yc[:, start:end] = x_cal @ wq_chunk.T
+                yh[:, start:end] = x_hold @ wq_chunk.T
+                del w_chunk, wq_chunk
+            axis1_lm[label] = _eval_qa(y_ref_cal, yc, "non_routed", y_ref_hold, yh)
+            del yc, yh
+        del y_ref_cal, y_ref_hold, is_outlier
+    else:
+        y_ref_cal = np.empty((x_cal.shape[0], vocab), dtype=np.float32)
+        y_ref_hold = np.empty((x_hold.shape[0], vocab), dtype=np.float32)
+        row_norms = np.empty((vocab,), dtype=np.float32)
+        for start in range(0, vocab, lm_chunk_rows):
+            end = min(start + lm_chunk_rows, vocab)
+            w_chunk = to_compute(lm_head_cpu[start:end], device)
+            y_ref_cal[:, start:end] = x_cal @ w_chunk.T
+            y_ref_hold[:, start:end] = x_hold @ w_chunk.T
+            row_norms[start:end] = np.sum(w_chunk * w_chunk, axis=1)
+
+        k_out = min(max(1, int(round(vocab * 0.01))), vocab)
+        top_idx = np.argpartition(row_norms, -k_out)[-k_out:]
+        is_outlier = np.zeros((vocab,), dtype=bool)
+        is_outlier[top_idx] = True
+
+        axis1_lm = {}
+        for label, qtype, use_out in (
+            ("Q8_0", "Q8_0", False),
+            ("Q4_K", "Q4_K", False),
+            ("Q4_K+outlier1pct", "Q4_K", True),
+        ):
+            yc = np.empty_like(y_ref_cal)
+            yh = np.empty_like(y_ref_hold)
+            for start in range(0, vocab, lm_chunk_rows):
+                end = min(start + lm_chunk_rows, vocab)
+                w_chunk = to_compute(lm_head_cpu[start:end], device)
+                if use_out:
+                    cmask = is_outlier[start:end]
+                    wq_chunk = np.empty_like(w_chunk)
+                    if np.any(cmask):
+                        wq_chunk[cmask] = w_chunk[cmask].astype(np.float16).astype(np.float32)
+                    if np.any(~cmask):
+                        wq_chunk[~cmask] = quantize_dequantize(w_chunk[~cmask], qtype)
+                else:
+                    wq_chunk = quantize_dequantize(w_chunk, qtype)
+                yc[:, start:end] = x_cal @ wq_chunk.T
+                yh[:, start:end] = x_hold @ wq_chunk.T
+            axis1_lm[label] = _eval_qa(y_ref_cal, yc, "non_routed", y_ref_hold, yh)
 
     return {"role": "emb_lm_head", "axis1_tok_emb": axis1_emb, "axis1": axis1_lm}, x_cal, x_hold
 
@@ -521,8 +607,9 @@ def evaluate_moe_layer(
     xc_in = rms_norm(x_cal_mid, ffn_norm, eps=eps)
     xh_in = rms_norm(x_hold_mid, ffn_norm, eps=eps)
 
-    up = to_compute(orient_moe_experts(tensors[p + "feed_forward.up_proj"], exp, dim, mid), device)
-    down = to_compute(orient_moe_experts(tensors[p + "feed_forward.down_proj"], exp, mid, dim), device)
+    # Keep 256-expert up_proj and down_proj on CPU BF16 (never move full 34 GB to GPU FP32 at once)
+    up = orient_moe_experts(tensors[p + "feed_forward.up_proj"], exp, dim, mid)
+    down = orient_moe_experts(tensors[p + "feed_forward.down_proj"], exp, mid, dim)
     gate = to_compute(orient_gate_kernel(tensors[p + "feed_forward.gate_kernel"], exp, dim), device)
     bias = to_compute(tensors[p + "feed_forward.router_bias"], device)
     exp_norm = to_compute(tensors[p + "feed_forward.expert_output_norm.scale"], device)
@@ -544,6 +631,7 @@ def evaluate_moe_layer(
         sc_q = rms_norm(dense_ffn_forward(xc_in, su_q, sd_q), s_norm, eps=eps)
         sh_q = rms_norm(dense_ffn_forward(xh_in, su_q, sd_q), s_norm, eps=eps)
         axis1_shared[label] = _eval_qa(s_ref_c, sc_q, "non_routed", s_ref_h, sh_q)
+        del su_q, sd_q, sc_q, sh_q
 
     y_ref_cal, stats_cal = moe_ffn_forward(
         xc_in, up, down, gate, bias, exp_norm, s_up, s_down, s_norm, top_k=top_k, scaling_factor=scale, rms_norm_eps=eps, collect_stats=True
@@ -562,7 +650,7 @@ def evaluate_moe_layer(
         h_act = stats_cal["hidden_activations"]
         imp_down = (np.mean(h_act * h_act, axis=0) + 1e-6) if h_act.size > 0 else None
 
-    # Axis 1: down_proj quantization
+    # Axis 1: down_proj quantization (streamed per active expert on GPU, zero 34 GB copy)
     axis1_down = {}
     for label, qtype, use_out in (
         ("Q8_0", "Q8_0", False),
@@ -571,58 +659,97 @@ def evaluate_moe_layer(
         ("Q2_K", "Q2_K", False),
         ("IQ2_XXS", "IQ2_XXS", False),
     ):
-        if use_out:
-            slices = [quantize_with_outlier_split(down[e], qtype, outlier_frac=0.01, imatrix=imp_down).weight for e in range(exp)]
-            down_q = torch.stack(slices, dim=0) if (torch is not None and isinstance(down, torch.Tensor)) else np.stack(slices, axis=0)
-        else:
-            down_q = quantize_dequantize(down, qtype, imatrix=imp_down)
-        yc, sc = moe_ffn_forward(xc_in, up, down_q, gate, bias, exp_norm, s_up, s_down, s_norm, top_k=top_k, scaling_factor=scale, rms_norm_eps=eps, collect_stats=True)
-        yh = moe_ffn_forward(xh_in, up, down_q, gate, bias, exp_norm, s_up, s_down, s_norm, top_k=top_k, scaling_factor=scale, rms_norm_eps=eps)
+        out_frac = 0.01 if use_out else 0.0
+        yc, sc = moe_ffn_forward(
+            xc_in, up, down, gate, bias, exp_norm, s_up, s_down, s_norm,
+            top_k=top_k, scaling_factor=scale, rms_norm_eps=eps, collect_stats=True,
+            down_qtype=qtype, down_outlier_frac=out_frac, imp_down=imp_down,
+        )
+        yh = moe_ffn_forward(
+            xh_in, up, down, gate, bias, exp_norm, s_up, s_down, s_norm,
+            top_k=top_k, scaling_factor=scale, rms_norm_eps=eps,
+            down_qtype=qtype, down_outlier_frac=out_frac, imp_down=imp_down,
+        )
         axis1_down[label] = _eval_qa(
             y_ref_cal, yc, "moe", y_ref_hold, yh,
             router_orig=stats_cal["logits"], router_comp=sc["logits"],
             inter_orig=stats_cal["hidden_activations"], inter_comp=sc["hidden_activations"], top_k=top_k,
         )
+        del yc, yh, sc
 
-    # Axis 2: REAP, REAM, and strictly iso-byte SLBF
+    # Axis 2: REAP, REAM, and strictly iso-byte SLBF (all streaming, zero 34 GB copies)
     keep_fracs = [224 / 256, 200 / 256] if role == "edge_moe" else [160 / 256, 128 / 256]
     axis2: List[Dict[str, Any]] = []
     for frac in keep_fracs:
         keep_k = max(top_k, int(round(exp * frac)))
         keep_k_256 = int(round(256 * frac))
-        for method_name, comp_fn in (("REAP", compress_reap), ("REAM", compress_ream)):
-            comp = comp_fn(xc_in, up, down, gate, bias, exp_norm, keep_k=keep_k, top_k=top_k, scaling_factor=scale)
-            for down_qt in ("Q2_K", "IQ2_XXS"):
-                up_q = quantize_dequantize(comp["up_proj"], "IQ2_XXS", imatrix=imp_up)
-                down_q = quantize_dequantize(comp["down_proj"], down_qt, imatrix=imp_down)
-                yc = moe_ffn_forward(
-                    xc_in, up_q, down_q, comp["gate_kernel"], comp["router_bias"], comp["expert_output_norm"],
-                    s_up, s_down, s_norm, top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
-                )
-                yh = moe_ffn_forward(
-                    xh_in, up_q, down_q, comp["gate_kernel"], comp["router_bias"], comp["expert_output_norm"],
-                    s_up, s_down, s_norm, top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
-                )
-                qa_m = _eval_qa(y_ref_cal, yc, "moe", y_ref_hold, yh, top_k=top_k)
-                axis2.append({
-                    "method": method_name,
-                    "keep_k_256": keep_k_256,
-                    "up_qtype": "IQ2_XXS",
-                    "down_qtype": down_qt,
-                    **qa_m,
-                })
+
+        reap = compress_reap(
+            xc_in, up, down, gate, bias, exp_norm, keep_k=keep_k, top_k=top_k, scaling_factor=scale, materialize=False
+        )
+        for down_qt in ("Q2_K", "IQ2_XXS"):
+            yc = moe_ffn_forward(
+                xc_in, up, down, reap["gate_kernel"], reap["router_bias"], reap["expert_output_norm"],
+                s_up, s_down, s_norm, top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
+                up_qtype="IQ2_XXS", down_qtype=down_qt, imp_up=imp_up, imp_down=imp_down,
+                expert_indices=reap["kept_indices"],
+            )
+            yh = moe_ffn_forward(
+                xh_in, up, down, reap["gate_kernel"], reap["router_bias"], reap["expert_output_norm"],
+                s_up, s_down, s_norm, top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
+                up_qtype="IQ2_XXS", down_qtype=down_qt, imp_up=imp_up, imp_down=imp_down,
+                expert_indices=reap["kept_indices"],
+            )
+            qa_m = _eval_qa(y_ref_cal, yc, "moe", y_ref_hold, yh, top_k=top_k)
+            axis2.append({
+                "method": "REAP",
+                "keep_k_256": keep_k_256,
+                "up_qtype": "IQ2_XXS",
+                "down_qtype": down_qt,
+                **qa_m,
+            })
+            del yc, yh
+        del reap
+
+        ream = compress_ream(
+            xc_in, up, down, gate, bias, exp_norm, keep_k=keep_k, top_k=top_k, scaling_factor=scale, materialize=False
+        )
+        for down_qt in ("Q2_K", "IQ2_XXS"):
+            yc = eval_ream_moe_forward(
+                xc_in, up, down, ream, s_up, s_down, s_norm,
+                top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
+                up_qtype="IQ2_XXS", down_qtype=down_qt, imp_up=imp_up, imp_down=imp_down,
+            )
+            yh = eval_ream_moe_forward(
+                xh_in, up, down, ream, s_up, s_down, s_norm,
+                top_k=min(top_k, keep_k), scaling_factor=scale, rms_norm_eps=eps,
+                up_qtype="IQ2_XXS", down_qtype=down_qt, imp_up=imp_up, imp_down=imp_down,
+            )
+            qa_m = _eval_qa(y_ref_cal, yc, "moe", y_ref_hold, yh, top_k=top_k)
+            axis2.append({
+                "method": "REAM",
+                "keep_k_256": keep_k_256,
+                "up_qtype": "IQ2_XXS",
+                "down_qtype": down_qt,
+                **qa_m,
+            })
+            del yc, yh
+        del ream
 
     # Strictly iso-byte SLBF (~175 GB / 63 = ~2.78 GB/layer scaled to current tensor dims)
     for slbf_mode in ("up_only", "up_down"):
         for factor_qtype in ("BF16", "Q8_0", "Q4_K"):
             r_iso = slbf_rank_for_bytes(exp, dim, mid, iso_routed_bytes, mode=slbf_mode, factor_qtype=factor_qtype)
-            slbf = compress_slbf(up, down, hidden_size=dim, rank_up=r_iso, rank_down=r_iso, mode=slbf_mode, factor_qtype=factor_qtype)
-            yc = moe_ffn_forward(
-                xc_in, slbf["up_proj"], slbf["down_proj"], gate, bias, exp_norm,
+            slbf = compress_slbf(
+                up, down, hidden_size=dim, rank_up=r_iso, rank_down=r_iso,
+                mode=slbf_mode, factor_qtype=factor_qtype, device=device, materialize_recon=False,
+            )
+            yc = eval_slbf_moe_forward(
+                xc_in, up, down, slbf, gate, bias, exp_norm,
                 s_up, s_down, s_norm, top_k=top_k, scaling_factor=scale, rms_norm_eps=eps,
             )
-            yh = moe_ffn_forward(
-                xh_in, slbf["up_proj"], slbf["down_proj"], gate, bias, exp_norm,
+            yh = eval_slbf_moe_forward(
+                xh_in, up, down, slbf, gate, bias, exp_norm,
                 s_up, s_down, s_norm, top_k=top_k, scaling_factor=scale, rms_norm_eps=eps,
             )
             qa_m = _eval_qa(y_ref_cal, yc, "moe", y_ref_hold, yh, top_k=top_k)
@@ -635,6 +762,7 @@ def evaluate_moe_layer(
                 "ds4_runtime_note": slbf["ds4_runtime_note"],
                 **qa_m,
             })
+            del slbf, yc, yh
 
     x_cal_out = x_cal_mid * post_ffn_scale + rms_norm(y_ref_cal, post_ffn_norm, eps=eps)
     x_hold_out = x_hold_mid * post_ffn_scale + rms_norm(y_ref_hold, post_ffn_norm, eps=eps)
@@ -874,17 +1002,25 @@ def run_tournament(args: argparse.Namespace) -> Dict[str, Any]:
             download_hf_file("tokenizer.json", tok_dest)
         tok_path = str(tok_dest)
 
+    n_cal_tok = getattr(args, "n_cal_tokens", None)
+    n_hold_tok = getattr(args, "n_holdout_tokens", None)
+    if n_cal_tok is None:
+        n_cal_tok = 32 if args.mode == "synthetic" else 256
+    if n_hold_tok is None:
+        n_hold_tok = 16 if args.mode == "synthetic" else 64
+
+    seq_len = 64 if args.mode == "synthetic" else 128
+    n_cal_batches = max(1, (n_cal_tok + seq_len - 1) // seq_len)
+    n_hold_batches = max(1, (n_hold_tok + seq_len - 1) // seq_len)
+
     batches = build_token_batches(
         tokenizer_json_path=tok_path,
-        seq_len=64 if args.mode == "synthetic" else 128,
-        n_cal=1 if args.mode == "synthetic" else 16,
-        n_holdout=1 if args.mode == "synthetic" else 8,
+        seq_len=seq_len,
+        n_cal=n_cal_batches,
+        n_holdout=n_hold_batches,
     )
-    cal_ids = batches["calibration"].reshape(-1)
-    hold_ids = batches["holdout"].reshape(-1)
-    if args.mode == "synthetic":
-        cal_ids = cal_ids[:32]
-        hold_ids = hold_ids[:16]
+    cal_ids = batches["calibration"].reshape(-1)[:n_cal_tok]
+    hold_ids = batches["holdout"].reshape(-1)[:n_hold_tok]
 
     # Scale iso-routed budget proportionally in synthetic mode
     full_routed_bf16 = full_cfg["num_experts"] * full_cfg["hidden_size"] * full_cfg["moe_intermediate_size"] * 2 * 2
@@ -899,10 +1035,12 @@ def run_tournament(args: argparse.Namespace) -> Dict[str, Any]:
     l1_rms_cal: Optional[float] = None
     l1_rms_hold: Optional[float] = None
 
-    for shard_name, role, layer_idx in REPRESENTATIVE_SHARDS:
+    for shard_idx, (shard_name, role, layer_idx) in enumerate(REPRESENTATIVE_SHARDS, start=1):
         t0 = time.monotonic()
         shard_path: Optional[Path] = None
         tensors: Optional[Dict[str, Any]] = None
+        if torch is not None and torch.cuda.is_available():
+            torch.cuda.reset_peak_memory_stats()
         try:
             if args.mode == "real":
                 shard_path = cache_dir / shard_name
@@ -929,6 +1067,17 @@ def run_tournament(args: argparse.Namespace) -> Dict[str, Any]:
             res["shard"] = shard_name
             res["elapsed_s"] = round(time.monotonic() - t0, 3)
             shard_reports.append(res)
+            peak_vram_gb = (
+                round(torch.cuda.max_memory_allocated() / 1e9, 2)
+                if (torch is not None and torch.cuda.is_available())
+                else 0.0
+            )
+            free_disk_gb = round(shutil.disk_usage("/tmp").free / 1e9, 2)
+            print(
+                f"[SHARD {shard_idx}/{len(REPRESENTATIVE_SHARDS)}] {shard_name} ({role}) "
+                f"elapsed={res['elapsed_s']:.1f}s peak_vram_gb={peak_vram_gb:.2f} free_disk_gb={free_disk_gb:.2f}",
+                flush=True,
+            )
         finally:
             del tensors
             cleanup_memory()
@@ -964,6 +1113,8 @@ def main() -> None:
     parser.add_argument("--output-dir", default="/tmp/ergo-compact-lab/tournament")
     parser.add_argument("--cache-dir", default="/tmp/ergo-shard-cache")
     parser.add_argument("--budget-gb", type=float, default=195.0)
+    parser.add_argument("--n-cal-tokens", type=int, default=None)
+    parser.add_argument("--n-holdout-tokens", type=int, default=None)
     args = parser.parse_args()
     report = run_tournament(args)
     print(json.dumps(report["decision"], indent=2))

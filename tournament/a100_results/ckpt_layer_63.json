@@ -1,0 +1,1500 @@
+{
+  "shard_id": "layer_63",
+  "layer_idx": 63,
+  "elapsed_s": 501.12,
+  "axis1_attention": {
+    "BF16": {
+      "full_block": {
+        "cos_cal": 1.0,
+        "cos_hold": 1.0,
+        "rel_l2": 0.0,
+        "sqnr_db": 372.459,
+        "p999_rel_err": 0.0,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 0.0,
+        "passes_gate": true,
+        "failures": []
+      },
+      "branch_only": {
+        "cos_cal": 1.0,
+        "cos_hold": 1.0,
+        "rel_l2": 0.0,
+        "sqnr_db": 369.256,
+        "p999_rel_err": 0.0,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 0.0,
+        "passes_gate": true,
+        "failures": []
+      }
+    },
+    "Q8_0": {
+      "full_block": {
+        "cos_cal": 0.999999,
+        "cos_hold": 0.999999,
+        "rel_l2": 1e-06,
+        "sqnr_db": 58.805,
+        "p999_rel_err": 0.383534,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": -0.0,
+        "passes_gate": true,
+        "failures": []
+      },
+      "branch_only": {
+        "cos_cal": 0.999962,
+        "cos_hold": 0.999961,
+        "rel_l2": 7.5e-05,
+        "sqnr_db": 41.238,
+        "p999_rel_err": 5.594141,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 1e-06,
+        "passes_gate": true,
+        "failures": []
+      }
+    },
+    "Q4_K": {
+      "full_block": {
+        "cos_cal": 0.999919,
+        "cos_hold": 0.999906,
+        "rel_l2": 0.00016,
+        "sqnr_db": 37.961,
+        "p999_rel_err": 3.766178,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 1.3e-05,
+        "passes_gate": true,
+        "failures": []
+      },
+      "branch_only": {
+        "cos_cal": 0.996283,
+        "cos_hold": 0.995929,
+        "rel_l2": 0.007368,
+        "sqnr_db": 21.326,
+        "p999_rel_err": 56.381818,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 0.000354,
+        "passes_gate": true,
+        "failures": []
+      }
+    }
+  },
+  "axis1_shared_expert": {
+    "BF16": {
+      "branch_only": {
+        "cos_cal": 1.0,
+        "cos_hold": 1.0,
+        "rel_l2": 0.0,
+        "sqnr_db": 367.913,
+        "p999_rel_err": 0.0,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 0.0,
+        "passes_gate": true,
+        "failures": []
+      }
+    },
+    "Q8_0": {
+      "branch_only": {
+        "cos_cal": 0.999978,
+        "cos_hold": 0.999975,
+        "rel_l2": 4.5e-05,
+        "sqnr_db": 43.475,
+        "p999_rel_err": 4.784667,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 3e-06,
+        "passes_gate": true,
+        "failures": []
+      }
+    },
+    "Q4_K": {
+      "branch_only": {
+        "cos_cal": 0.998452,
+        "cos_hold": 0.997733,
+        "rel_l2": 0.00314,
+        "sqnr_db": 25.03,
+        "p999_rel_err": 38.302331,
+        "router_top8_overlap": null,
+        "overfit_delta_cos": 0.000719,
+        "passes_gate": true,
+        "failures": []
+      }
+    }
+  },
+  "relu2_sparsity": {
+    "frac_zero": 0.6218,
+    "frac_lt_1e4": 0.6259,
+    "frac_lt_1e2": 0.6614,
+    "block32_zero_frac": 0.0,
+    "dead_experts_cal": 132
+  },
+  "axis2_reap": {
+    "cut_00": {
+      "k_keep": 256,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.189,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": -0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.775,
+          "p999_rel_err": 0.000312,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": -0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.797,
+          "p999_rel_err": 0.000364,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999688,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 4e-06,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.995627,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001344,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.994392,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001733,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999621,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 8.3e-05,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.994549,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999332,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001618,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.993023,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832113,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.002126,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_20": {
+      "k_keep": 205,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999753,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.189,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000247,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.998777,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.775,
+          "p999_rel_err": 0.000312,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001223,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.998453,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.797,
+          "p999_rel_err": 0.000364,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001547,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999448,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000244,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.994518,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.002453,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.99299,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003135,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999364,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000339,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.993439,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999332,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.002728,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.991615,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832113,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003535,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_30": {
+      "k_keep": 179,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999434,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.182,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000566,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.996362,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.794,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003638,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.995331,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.816,
+          "p999_rel_err": 0.000362,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.004669,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999121,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000571,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.992221,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00475,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.990028,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006097,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999064,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000639,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.991161,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999332,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005005,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.988667,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006483,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_40": {
+      "k_keep": 154,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999288,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.186,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000712,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.995543,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.791,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.004457,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.994318,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.813,
+          "p999_rel_err": 0.000363,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005682,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998963,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000728,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.991488,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005482,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.98912,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007005,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998909,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000795,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.990431,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999345,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005735,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.987765,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007384,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_45": {
+      "k_keep": 141,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999274,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.186,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000726,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.995417,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.791,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.004583,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.994156,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.813,
+          "p999_rel_err": 0.000363,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005844,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998949,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000743,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.991368,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005603,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.988967,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007159,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998898,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000806,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.990306,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999345,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005861,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.987606,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007543,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_50": {
+      "k_keep": 128,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99926,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.186,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.00074,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99514,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.791,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00486,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.993805,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.813,
+          "p999_rel_err": 0.000363,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006195,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998936,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000755,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.99114,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005831,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.988676,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007449,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998882,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 0.000822,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.990074,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999345,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006092,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.987309,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007841,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    }
+  },
+  "axis2_ream_direct": {
+    "cut_00": {
+      "k_keep": 256,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.189,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": -0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.775,
+          "p999_rel_err": 0.000312,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": -0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 1.0,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.797,
+          "p999_rel_err": 0.000364,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.0,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999688,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 4e-06,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.995627,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404448,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001344,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.994392,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816606,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001733,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999621,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303571,
+          "router_top8_overlap": 1.0,
+          "overfit_delta_cos": 8.3e-05,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.994549,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999332,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001618,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.993023,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832113,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.002126,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_20": {
+      "k_keep": 205,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999708,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.115,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000292,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.998465,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.756,
+          "p999_rel_err": 0.000312,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001535,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.998035,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.777,
+          "p999_rel_err": 0.000362,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.001965,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999411,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216131,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000281,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.994241,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404451,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00273,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.992622,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816609,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003503,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999328,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303564,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000376,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.993156,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999338,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003011,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.991236,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832119,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003913,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_30": {
+      "k_keep": 179,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999416,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.105,
+          "p999_rel_err": 4.6e-05,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000584,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.996085,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.768,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.003915,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.994971,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.79,
+          "p999_rel_err": 0.000361,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005029,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.999102,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216131,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000589,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.991959,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404451,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005011,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.989687,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816609,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006438,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.999046,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303564,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000658,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.9909,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999338,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005267,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.988325,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006825,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_40": {
+      "k_keep": 154,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999266,
+          "rel_l2": 0.0,
+          "sqnr_db": 133.959,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000734,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99532,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.622,
+          "p999_rel_err": 0.000315,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00468,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99403,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.644,
+          "p999_rel_err": 0.000365,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00597,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998941,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000751,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.991277,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404445,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005694,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.988847,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.8166,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007278,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998887,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303566,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000816,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.990217,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999323,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00595,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.987488,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832059,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007661,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_45": {
+      "k_keep": 141,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99926,
+          "rel_l2": 0.0,
+          "sqnr_db": 133.959,
+          "p999_rel_err": 4.7e-05,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00074,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.99514,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.623,
+          "p999_rel_err": 0.000315,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00486,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.993805,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.644,
+          "p999_rel_err": 0.000364,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006195,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998936,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216138,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000755,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.99114,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404445,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005831,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.988676,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.8166,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007449,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998882,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303566,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000822,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.990074,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999323,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006092,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.987309,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.832059,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007841,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    },
+    "cut_50": {
+      "k_keep": 128,
+      "BF16_BF16": {
+        "full_block": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.999257,
+          "rel_l2": 0.0,
+          "sqnr_db": 134.099,
+          "p999_rel_err": 4.6e-05,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000743,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.995033,
+          "rel_l2": 0.0,
+          "sqnr_db": 127.766,
+          "p999_rel_err": 0.000311,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.004967,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 1.0,
+          "cos_hold": 0.993666,
+          "rel_l2": 0.0,
+          "sqnr_db": 126.787,
+          "p999_rel_err": 0.000361,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.006334,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_Q2_K": {
+        "full_block": {
+          "cos_cal": 0.999691,
+          "cos_hold": 0.998933,
+          "rel_l2": 0.000648,
+          "sqnr_db": 31.882,
+          "p999_rel_err": 9.216131,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000758,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.99697,
+          "cos_hold": 0.991032,
+          "rel_l2": 0.006049,
+          "sqnr_db": 22.183,
+          "p999_rel_err": 68.404451,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.005938,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.996125,
+          "cos_hold": 0.988537,
+          "rel_l2": 0.007608,
+          "sqnr_db": 21.187,
+          "p999_rel_err": 78.816609,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.007588,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      },
+      "IQ2_XXS_IQ2_XXS": {
+        "full_block": {
+          "cos_cal": 0.999704,
+          "cos_hold": 0.998879,
+          "rel_l2": 0.000591,
+          "sqnr_db": 32.286,
+          "p999_rel_err": 10.303564,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.000825,
+          "passes_gate": true,
+          "failures": []
+        },
+        "ffn_branch": {
+          "cos_cal": 0.996167,
+          "cos_hold": 0.989967,
+          "rel_l2": 0.007928,
+          "sqnr_db": 21.008,
+          "p999_rel_err": 73.999352,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.0062,
+          "passes_gate": true,
+          "failures": []
+        },
+        "routed_only": {
+          "cos_cal": 0.99515,
+          "cos_hold": 0.98717,
+          "rel_l2": 0.009972,
+          "sqnr_db": 20.012,
+          "p999_rel_err": 86.83209,
+          "router_top8_overlap": null,
+          "overfit_delta_cos": 0.00798,
+          "passes_gate": true,
+          "failures": []
+        },
+        "passes_gate": true
+      }
+    }
+  },
+  "axis2_ream_sequential": {
+    "seq_cut_pct": 20,
+    "full_block": {
+      "cos_cal": 0.999746,
+      "cos_hold": 0.999487,
+      "rel_l2": 0.000523,
+      "sqnr_db": 32.816,
+      "p999_rel_err": 9.154133,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.00026,
+      "passes_gate": true,
+      "failures": []
+    },
+    "ffn_branch": {
+      "cos_cal": 0.997031,
+      "cos_hold": 0.994414,
+      "rel_l2": 0.005945,
+      "sqnr_db": 22.258,
+      "p999_rel_err": 68.403265,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.002616,
+      "passes_gate": true,
+      "failures": []
+    },
+    "routed_only": {
+      "cos_cal": 0.996205,
+      "cos_hold": 0.992803,
+      "rel_l2": 0.007479,
+      "sqnr_db": 21.262,
+      "p999_rel_err": 79.596214,
+      "router_top8_overlap": null,
+      "overfit_delta_cos": 0.003402,
+      "passes_gate": true,
+      "failures": []
+    }
+  },
+  "axis1_down_1pct_outlier": {}
+}

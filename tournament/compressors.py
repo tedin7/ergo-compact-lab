@@ -124,8 +124,8 @@ def dense_ffn_forward(
     up = orient_linear(up_w, in_features=hidden_size, out_features=mid)
     down = orient_linear(down_w, in_features=mid, out_features=hidden_size)
     if _is_torch(x):
-        h = relu2(x.to(torch.float32) @ up.to(torch.float32).T)
-        out = (h @ down.to(torch.float32).T).to(x.dtype)
+        h = relu2(x.to(torch.float32) @ up.to(device=x.device, dtype=torch.float32).T)
+        out = (h @ down.to(device=x.device, dtype=torch.float32).T).to(x.dtype)
     else:
         xf = np.asarray(x, dtype=np.float32)
         h = relu2(xf @ np.asarray(up, dtype=np.float32).T)
@@ -148,7 +148,7 @@ def sigmoid_topk_route(
 
     if _is_torch(x):
         xf = x.to(torch.float32)
-        logits = xf @ gate.to(torch.float32).T
+        logits = xf @ gate.to(device=x.device, dtype=torch.float32).T
         probs = torch.sigmoid(logits)
         scores = probs + router_bias.to(device=x.device, dtype=torch.float32)
         _, topk_idx = torch.topk(scores, k=k, dim=-1, largest=True, sorted=True)
@@ -171,6 +171,21 @@ def sigmoid_topk_route(
     return topk_idx, topk_w, logits
 
 
+def _quantize_expert_slice(
+    w_e: Any,
+    qtype: Optional[str],
+    outlier_frac: float,
+    imatrix: Optional[Any],
+) -> Any:
+    if qtype is None:
+        return w_e
+    from .quant_sim import quantize_dequantize, quantize_with_outlier_split
+
+    if outlier_frac > 0.0:
+        return quantize_with_outlier_split(w_e, qtype, outlier_frac=outlier_frac, imatrix=imatrix).weight
+    return quantize_dequantize(w_e, qtype, imatrix=imatrix)
+
+
 def moe_ffn_forward(
     x: Any,
     up_proj: Any,
@@ -185,10 +200,18 @@ def moe_ffn_forward(
     scaling_factor: float = 2.8284271247461903,
     rms_norm_eps: float = 1e-12,
     collect_stats: bool = False,
+    up_qtype: Optional[str] = None,
+    down_qtype: Optional[str] = None,
+    up_outlier_frac: float = 0.0,
+    down_outlier_frac: float = 0.0,
+    imp_up: Optional[Any] = None,
+    imp_down: Optional[Any] = None,
+    expert_indices: Optional[Any] = None,
 ) -> Any:
-    """Memory-efficient exact Ergo MoE FFN forward pass."""
+    """Memory-efficient exact Ergo MoE FFN forward pass (streams active experts to compute device)."""
     num_tokens, hidden_size = x.shape
-    num_experts = up_proj.shape[0]
+    total_experts = up_proj.shape[0]
+    num_routed = len(expert_indices) if expert_indices is not None else router_bias.shape[0]
     # Infer mid size from up_proj
     if up_proj.shape[1] == hidden_size and up_proj.shape[2] != hidden_size:
         mid = up_proj.shape[2]
@@ -197,8 +220,8 @@ def moe_ffn_forward(
     else:
         mid = up_proj.shape[1]
 
-    up = orient_moe_experts(up_proj, num_experts, in_features=hidden_size, out_features=mid)
-    down = orient_moe_experts(down_proj, num_experts, in_features=mid, out_features=hidden_size)
+    up = orient_moe_experts(up_proj, total_experts, in_features=hidden_size, out_features=mid)
+    down = orient_moe_experts(down_proj, total_experts, in_features=mid, out_features=hidden_size)
     topk_idx, topk_w, logits = sigmoid_topk_route(
         x, gate_kernel, router_bias, top_k=top_k, scaling_factor=scaling_factor
     )
@@ -206,24 +229,38 @@ def moe_ffn_forward(
     if _is_torch(x):
         xf = x.to(torch.float32)
         out = torch.zeros_like(xf)
-        saliency = torch.zeros(num_experts, dtype=torch.float32, device=x.device) if collect_stats else None
-        hidden_chunks: List[Any] = [] if collect_stats else []
+        saliency = torch.zeros(num_routed, dtype=torch.float32, device=x.device) if collect_stats else None
+        hidden_chunks: List[Any] = []
         exp_norm = expert_output_norm.to(device=x.device, dtype=torch.float32)
+        idx_map = (
+            [int(i) for i in (expert_indices.tolist() if isinstance(expert_indices, torch.Tensor) else expert_indices)]
+            if expert_indices is not None
+            else None
+        )
 
-        for e in range(num_experts):
+        active_experts = torch.unique(topk_idx).tolist()
+        for e in active_experts:
             mask = topk_idx == e
-            if not mask.any():
-                continue
             tok_pos, slot_pos = torch.nonzero(mask, as_tuple=True)
             xe = xf[tok_pos]
-            h = relu2(xe @ up[e].to(torch.float32).T)
-            ye = h @ down[e].to(torch.float32).T
+            src_e = idx_map[e] if idx_map is not None else e
+            ue = up[src_e].to(device=x.device, dtype=torch.float32)
+            if up_qtype is not None:
+                ue = _quantize_expert_slice(ue, up_qtype, up_outlier_frac, imp_up)
+            h = relu2(xe @ ue.T)
+            del ue
+            de = down[src_e].to(device=x.device, dtype=torch.float32)
+            if down_qtype is not None:
+                de = _quantize_expert_slice(de, down_qtype, down_outlier_frac, imp_down)
+            ye = h @ de.T
+            del de
             ye = rms_norm(ye, exp_norm[e], eps=rms_norm_eps)
             we = topk_w[tok_pos, slot_pos]
             out.index_add_(0, tok_pos, ye * we.unsqueeze(-1))
             if collect_stats:
                 saliency[e] = (we * ye.norm(dim=-1)).sum()
                 hidden_chunks.append(h)
+            del h, ye
 
         if shared_up_proj is not None and shared_down_proj is not None:
             s_out = dense_ffn_forward(xf, shared_up_proj, shared_down_proj)
@@ -244,20 +281,24 @@ def moe_ffn_forward(
         }
 
     xf = np.asarray(x, dtype=np.float32)
-    up_f = np.asarray(up, dtype=np.float32)
-    down_f = np.asarray(down, dtype=np.float32)
     exp_norm = np.asarray(expert_output_norm, dtype=np.float32)
     out = np.zeros_like(xf)
-    saliency = np.zeros(num_experts, dtype=np.float32) if collect_stats else None
+    saliency = np.zeros(num_routed, dtype=np.float32) if collect_stats else None
     hidden_chunks_np: List[np.ndarray] = []
+    idx_map_np = [int(i) for i in expert_indices] if expert_indices is not None else None
 
-    for e in range(num_experts):
+    for e in np.unique(topk_idx).tolist():
         tok_pos, slot_pos = np.where(topk_idx == e)
-        if tok_pos.size == 0:
-            continue
         xe = xf[tok_pos]
-        h = relu2(xe @ up_f[e].T)
-        ye = h @ down_f[e].T
+        src_e = idx_map_np[e] if idx_map_np is not None else e
+        ue = np.asarray(up[src_e], dtype=np.float32)
+        if up_qtype is not None:
+            ue = _quantize_expert_slice(ue, up_qtype, up_outlier_frac, imp_up)
+        h = relu2(xe @ ue.T)
+        de = np.asarray(down[src_e], dtype=np.float32)
+        if down_qtype is not None:
+            de = _quantize_expert_slice(de, down_qtype, down_outlier_frac, imp_down)
+        ye = h @ de.T
         ye = rms_norm(ye, exp_norm[e], eps=rms_norm_eps)
         we = topk_w[tok_pos, slot_pos]
         np.add.at(out, tok_pos, ye * we[:, None])
@@ -383,6 +424,7 @@ def compress_reap(
     keep_k: int,
     top_k: int = 8,
     scaling_factor: float = 2.8284271247461903,
+    materialize: bool = True,
 ) -> Dict[str, Any]:
     """Prune experts to top `keep_k` by router-weighted output norm saliency."""
     num_experts = up_proj.shape[0]
@@ -400,14 +442,18 @@ def compress_reap(
     if _is_torch(x_cal):
         _, kept = torch.topk(saliency, k=k, largest=True, sorted=True)
         kept, _ = torch.sort(kept)
+        kept_up = kept.to(device=up.device)
+        kept_gate = kept.to(device=gate.device)
+        kept_bias = kept.to(device=router_bias.device)
+        kept_norm = kept.to(device=expert_output_norm.device)
         return {
             "method": "REAP",
             "kept_indices": kept,
-            "up_proj": up[kept],
-            "down_proj": down[kept],
-            "gate_kernel": gate[kept],
-            "router_bias": router_bias[kept],
-            "expert_output_norm": expert_output_norm[kept],
+            "up_proj": up[kept_up] if materialize else None,
+            "down_proj": down[kept_up] if materialize else None,
+            "gate_kernel": gate[kept_gate],
+            "router_bias": router_bias[kept_bias],
+            "expert_output_norm": expert_output_norm[kept_norm],
             "saliency": saliency,
         }
 
@@ -415,8 +461,8 @@ def compress_reap(
     return {
         "method": "REAP",
         "kept_indices": kept,
-        "up_proj": up[kept],
-        "down_proj": down[kept],
+        "up_proj": up[kept] if materialize else None,
+        "down_proj": down[kept] if materialize else None,
         "gate_kernel": gate[kept],
         "router_bias": np.asarray(router_bias)[kept],
         "expert_output_norm": np.asarray(expert_output_norm)[kept],
@@ -487,6 +533,7 @@ def compress_ream(
     logit_weight: float = 0.5,
     align_neurons: bool = True,
     probe_tokens: int = 32,
+    materialize: bool = True,
 ) -> Dict[str, Any]:
     """REAM: merge pruned experts into top-K saliency centroids using logit+output similarity."""
     is_t = _is_torch(x_cal)
@@ -497,14 +544,14 @@ def compress_ream(
 
     if is_t:
         xf = x_cal.to(torch.float32)
-        up_t = orient_moe_experts(up_proj, num_experts, hidden_size, mid).to(device=xf.device, dtype=torch.float32)
-        down_t = orient_moe_experts(down_proj, num_experts, mid, hidden_size).to(device=xf.device, dtype=torch.float32)
+        up_view = orient_moe_experts(up_proj, num_experts, hidden_size, mid)
+        down_view = orient_moe_experts(down_proj, num_experts, mid, hidden_size)
         gate_t = orient_gate_kernel(gate_kernel, num_experts, hidden_size).to(device=xf.device, dtype=torch.float32)
         bias_t = router_bias.to(device=xf.device, dtype=torch.float32)
         norm_t = expert_output_norm.to(device=xf.device, dtype=torch.float32)
 
         _, stats = moe_ffn_forward(
-            xf, up_t, down_t, gate_t, bias_t, norm_t, top_k=top_k, scaling_factor=scaling_factor, collect_stats=True
+            xf, up_view, down_view, gate_t, bias_t, norm_t, top_k=top_k, scaling_factor=scaling_factor, collect_stats=True
         )
         saliency = stats["saliency"]
         logits = stats["logits"]
@@ -512,13 +559,17 @@ def compress_ream(
         x_probe = xf[: min(probe_tokens, xf.shape[0])]
         out_sigs = torch.empty((num_experts, x_probe.shape[0] * hidden_size), dtype=torch.float32, device=xf.device)
         for e in range(num_experts):
-            h = relu2(x_probe @ up_t[e].T)
-            ye = rms_norm(h @ down_t[e].T, norm_t[e])
+            u_e = up_view[e].to(device=xf.device, dtype=torch.float32)
+            d_e = down_view[e].to(device=xf.device, dtype=torch.float32)
+            h = relu2(x_probe @ u_e.T)
+            ye = rms_norm(h @ d_e.T, norm_t[e])
             out_sigs[e] = ye.reshape(-1)
+            del u_e, d_e, h, ye
 
         sim_logit = _cosine_matrix_torch(logits.T, logits.T)
         sim_out = _cosine_matrix_torch(out_sigs, out_sigs)
         sim = logit_weight * sim_logit + (1.0 - logit_weight) * sim_out
+        del out_sigs, sim_logit, sim_out
 
         _, centroids = torch.topk(saliency, k=k, largest=True, sorted=True)
         centroids, _ = torch.sort(centroids)
@@ -531,44 +582,69 @@ def compress_ream(
                 continue
             best_idx = int(torch.argmax(sim[e, centroids]).item())
             groups[centroid_list[best_idx]].append(e)
+        del sim
 
-        merged_up = torch.empty((k, mid, hidden_size), dtype=torch.float32, device=xf.device)
-        merged_down = torch.empty((k, hidden_size, mid), dtype=torch.float32, device=xf.device)
         merged_gate = torch.empty((k, hidden_size), dtype=torch.float32, device=xf.device)
         merged_bias = torch.empty((k,), dtype=torch.float32, device=xf.device)
         merged_norm = torch.empty((k, hidden_size), dtype=torch.float32, device=xf.device)
+        merged_up = (
+            torch.empty((k, mid, hidden_size), dtype=up_proj.dtype, device=up_proj.device)
+            if materialize
+            else None
+        )
+        merged_down = (
+            torch.empty((k, hidden_size, mid), dtype=down_proj.dtype, device=down_proj.device)
+            if materialize
+            else None
+        )
 
         eps = 1e-8
+        merge_weights: Dict[int, List[float]] = {}
         for idx, c in enumerate(centroid_list):
             members = groups[c]
-            w_m = torch.tensor([max(float(saliency[m].item()), 0.0) + eps for m in members], device=xf.device, dtype=torch.float32)
-            w_m = w_m / w_m.sum()
-            acc_up = torch.zeros((mid, hidden_size), dtype=torch.float32, device=xf.device)
-            acc_down = torch.zeros((hidden_size, mid), dtype=torch.float32, device=xf.device)
+            raw_w = [max(float(saliency[m].item()), 0.0) + eps for m in members]
+            w_sum = sum(raw_w)
+            w_norm = [w / w_sum for w in raw_w]
+            merge_weights[c] = w_norm
+
             acc_gate = torch.zeros((hidden_size,), dtype=torch.float32, device=xf.device)
             acc_bias = torch.zeros((), dtype=torch.float32, device=xf.device)
             acc_norm = torch.zeros((hidden_size,), dtype=torch.float32, device=xf.device)
-            for weight_val, m in zip(w_m, members):
-                u_m, d_m = up_t[m], down_t[m]
-                if align_neurons and m != c:
-                    u_m, d_m = _align_expert_neurons_torch(up_t[c], u_m, d_m)
-                acc_up.add_(u_m, alpha=float(weight_val))
-                acc_down.add_(d_m, alpha=float(weight_val))
-                acc_gate.add_(gate_t[m], alpha=float(weight_val))
-                acc_bias.add_(bias_t[m], alpha=float(weight_val))
-                acc_norm.add_(norm_t[m], alpha=float(weight_val))
-            merged_up[idx] = acc_up
-            merged_down[idx] = acc_down
+            for weight_val, m in zip(w_norm, members):
+                acc_gate.add_(gate_t[m], alpha=weight_val)
+                acc_bias.add_(bias_t[m], alpha=weight_val)
+                acc_norm.add_(norm_t[m], alpha=weight_val)
             merged_gate[idx] = acc_gate
             merged_bias[idx] = acc_bias
             merged_norm[idx] = acc_norm
+
+            if materialize:
+                acc_up = torch.zeros((mid, hidden_size), dtype=torch.float32, device=xf.device)
+                acc_down = torch.zeros((hidden_size, mid), dtype=torch.float32, device=xf.device)
+                u_c = up_view[c].to(device=xf.device, dtype=torch.float32) if (align_neurons and len(members) > 1) else None
+                for weight_val, m in zip(w_norm, members):
+                    u_m = up_view[m].to(device=xf.device, dtype=torch.float32)
+                    d_m = down_view[m].to(device=xf.device, dtype=torch.float32)
+                    if align_neurons and m != c:
+                        u_m, d_m = _align_expert_neurons_torch(u_c, u_m, d_m)
+                    acc_up.add_(u_m, alpha=weight_val)
+                    acc_down.add_(d_m, alpha=weight_val)
+                    del u_m, d_m
+                if u_c is not None:
+                    del u_c
+                assert merged_up is not None and merged_down is not None
+                merged_up[idx] = acc_up.to(device=up_proj.device, dtype=up_proj.dtype)
+                merged_down[idx] = acc_down.to(device=down_proj.device, dtype=down_proj.dtype)
+                del acc_up, acc_down
 
         return {
             "method": "REAM",
             "centroids": centroids,
             "groups": groups,
-            "up_proj": merged_up.to(up_proj.dtype),
-            "down_proj": merged_down.to(down_proj.dtype),
+            "merge_weights": merge_weights,
+            "align_neurons": align_neurons,
+            "up_proj": merged_up,
+            "down_proj": merged_down,
             "gate_kernel": merged_gate.to(gate_kernel.dtype),
             "router_bias": merged_bias.to(router_bias.dtype),
             "expert_output_norm": merged_norm.to(expert_output_norm.dtype),
@@ -617,10 +693,12 @@ def compress_ream(
     merged_norm = np.empty((k, hidden_size), dtype=np.float32)
 
     eps = 1e-8
+    merge_weights_np: Dict[int, List[float]] = {}
     for idx, c in enumerate(centroids):
         members = groups[int(c)]
         weights = np.array([max(float(saliency[m]), 0.0) + eps for m in members], dtype=np.float64)
         weights /= weights.sum()
+        merge_weights_np[int(c)] = [float(w) for w in weights]
 
         acc_up = np.zeros((mid, hidden_size), dtype=np.float32)
         acc_down = np.zeros((hidden_size, mid), dtype=np.float32)
@@ -629,18 +707,20 @@ def compress_ream(
         acc_norm = np.zeros((hidden_size,), dtype=np.float32)
 
         for w_m, m in zip(weights, members):
-            u_m, d_m = up_np[m], down_np[m]
-            if align_neurons and m != c:
-                u_m, d_m = _align_expert_neurons_np(up_np[c], u_m, d_m)
             w_f = np.float32(w_m)
-            acc_up += w_f * u_m
-            acc_down += w_f * d_m
+            if materialize:
+                u_m, d_m = up_np[m], down_np[m]
+                if align_neurons and m != c:
+                    u_m, d_m = _align_expert_neurons_np(up_np[c], u_m, d_m)
+                acc_up += w_f * u_m
+                acc_down += w_f * d_m
             acc_gate += w_f * gate_np[m]
             acc_bias += float(w_m) * float(bias_np[m])
             acc_norm += w_f * norm_np[m]
 
-        merged_up[idx] = acc_up
-        merged_down[idx] = acc_down
+        if materialize:
+            merged_up[idx] = acc_up
+            merged_down[idx] = acc_down
         merged_gate[idx] = acc_gate
         merged_bias[idx] = np.float32(acc_bias)
         merged_norm[idx] = acc_norm
@@ -652,13 +732,159 @@ def compress_ream(
         "method": "REAM",
         "centroids": _to_backend(centroids) if is_t else centroids,
         "groups": groups,
-        "up_proj": _to_backend(merged_up),
-        "down_proj": _to_backend(merged_down),
+        "merge_weights": merge_weights_np,
+        "align_neurons": align_neurons,
+        "up_proj": _to_backend(merged_up) if materialize else None,
+        "down_proj": _to_backend(merged_down) if materialize else None,
         "gate_kernel": _to_backend(merged_gate),
         "router_bias": _to_backend(merged_bias),
         "expert_output_norm": _to_backend(merged_norm),
         "saliency": saliency,
     }
+
+
+def eval_ream_moe_forward(
+    x: Any,
+    up_proj: Any,
+    down_proj: Any,
+    ream_res: Dict[str, Any],
+    shared_up_proj: Optional[Any] = None,
+    shared_down_proj: Optional[Any] = None,
+    shared_expert_output_norm: Optional[Any] = None,
+    top_k: int = 8,
+    scaling_factor: float = 2.8284271247461903,
+    rms_norm_eps: float = 1e-12,
+    up_qtype: Optional[str] = None,
+    down_qtype: Optional[str] = None,
+    imp_up: Optional[Any] = None,
+    imp_down: Optional[Any] = None,
+) -> Any:
+    """Streaming REAM MoE forward pass: merges only active centroids on the fly on GPU."""
+    if ream_res.get("up_proj") is not None and ream_res.get("down_proj") is not None:
+        return moe_ffn_forward(
+            x,
+            ream_res["up_proj"],
+            ream_res["down_proj"],
+            ream_res["gate_kernel"],
+            ream_res["router_bias"],
+            ream_res["expert_output_norm"],
+            shared_up_proj=shared_up_proj,
+            shared_down_proj=shared_down_proj,
+            shared_expert_output_norm=shared_expert_output_norm,
+            top_k=top_k,
+            scaling_factor=scaling_factor,
+            rms_norm_eps=rms_norm_eps,
+            up_qtype=up_qtype,
+            down_qtype=down_qtype,
+            imp_up=imp_up,
+            imp_down=imp_down,
+        )
+
+    hidden_size = x.shape[-1]
+    total_experts = up_proj.shape[0]
+    mid = up_proj.shape[1] if up_proj.shape[2] == hidden_size else up_proj.shape[2]
+    up = orient_moe_experts(up_proj, total_experts, in_features=hidden_size, out_features=mid)
+    down = orient_moe_experts(down_proj, total_experts, in_features=mid, out_features=hidden_size)
+
+    gate_kernel = ream_res["gate_kernel"]
+    router_bias = ream_res["router_bias"]
+    expert_output_norm = ream_res["expert_output_norm"]
+    centroids = ream_res["centroids"]
+    centroid_list = centroids.tolist() if _is_torch(centroids) else [int(c) for c in centroids]
+    groups = ream_res["groups"]
+    merge_weights = ream_res["merge_weights"]
+    align_neurons = bool(ream_res.get("align_neurons", True))
+
+    topk_idx, topk_w, _ = sigmoid_topk_route(
+        x, gate_kernel, router_bias, top_k=top_k, scaling_factor=scaling_factor
+    )
+
+    if _is_torch(x):
+        xf = x.to(torch.float32)
+        out = torch.zeros_like(xf)
+        exp_norm = expert_output_norm.to(device=x.device, dtype=torch.float32)
+
+        for idx in torch.unique(topk_idx).tolist():
+            mask = topk_idx == idx
+            tok_pos, slot_pos = torch.nonzero(mask, as_tuple=True)
+            xe = xf[tok_pos]
+
+            c = centroid_list[idx]
+            members = groups[c]
+            w_norm = merge_weights[c]
+
+            acc_up = torch.zeros((mid, hidden_size), dtype=torch.float32, device=x.device)
+            acc_down = torch.zeros((hidden_size, mid), dtype=torch.float32, device=x.device)
+            u_c = up[c].to(device=x.device, dtype=torch.float32) if (align_neurons and len(members) > 1) else None
+            for w_val, m in zip(w_norm, members):
+                u_m = up[m].to(device=x.device, dtype=torch.float32)
+                d_m = down[m].to(device=x.device, dtype=torch.float32)
+                if align_neurons and m != c:
+                    u_m, d_m = _align_expert_neurons_torch(u_c, u_m, d_m)
+                acc_up.add_(u_m, alpha=float(w_val))
+                acc_down.add_(d_m, alpha=float(w_val))
+                del u_m, d_m
+            if u_c is not None:
+                del u_c
+
+            # Match BF16/orig-dtype storage rounding before quantization
+            acc_up = acc_up.to(up_proj.dtype).to(torch.float32)
+            acc_down = acc_down.to(down_proj.dtype).to(torch.float32)
+            if up_qtype is not None:
+                acc_up = _quantize_expert_slice(acc_up, up_qtype, 0.0, imp_up)
+            h = relu2(xe @ acc_up.T)
+            del acc_up
+            if down_qtype is not None:
+                acc_down = _quantize_expert_slice(acc_down, down_qtype, 0.0, imp_down)
+            ye = rms_norm(h @ acc_down.T, exp_norm[idx], eps=rms_norm_eps)
+            del acc_down, h
+            we = topk_w[tok_pos, slot_pos]
+            out.index_add_(0, tok_pos, ye * we.unsqueeze(-1))
+            del ye
+
+        if shared_up_proj is not None and shared_down_proj is not None:
+            s_out = dense_ffn_forward(xf, shared_up_proj, shared_down_proj)
+            if shared_expert_output_norm is not None:
+                s_out = rms_norm(s_out, shared_expert_output_norm, eps=rms_norm_eps)
+            out = out + s_out
+        return out.to(x.dtype)
+
+    xf = np.asarray(x, dtype=np.float32)
+    exp_norm = np.asarray(expert_output_norm, dtype=np.float32)
+    out = np.zeros_like(xf)
+    for idx in np.unique(topk_idx).tolist():
+        tok_pos, slot_pos = np.where(topk_idx == idx)
+        xe = xf[tok_pos]
+        c = centroid_list[idx]
+        members = groups[c]
+        w_norm = merge_weights[c]
+
+        acc_up = np.zeros((mid, hidden_size), dtype=np.float32)
+        acc_down = np.zeros((hidden_size, mid), dtype=np.float32)
+        u_c = np.asarray(up[c], dtype=np.float32) if (align_neurons and len(members) > 1) else None
+        for w_val, m in zip(w_norm, members):
+            u_m = np.asarray(up[m], dtype=np.float32)
+            d_m = np.asarray(down[m], dtype=np.float32)
+            if align_neurons and m != c:
+                u_m, d_m = _align_expert_neurons_np(u_c, u_m, d_m)
+            acc_up += np.float32(w_val) * u_m
+            acc_down += np.float32(w_val) * d_m
+
+        if up_qtype is not None:
+            acc_up = _quantize_expert_slice(acc_up, up_qtype, 0.0, imp_up)
+        h = relu2(xe @ acc_up.T)
+        if down_qtype is not None:
+            acc_down = _quantize_expert_slice(acc_down, down_qtype, 0.0, imp_down)
+        ye = rms_norm(h @ acc_down.T, exp_norm[idx], eps=rms_norm_eps)
+        we = topk_w[tok_pos, slot_pos]
+        np.add.at(out, tok_pos, ye * we[:, None])
+
+    if shared_up_proj is not None and shared_down_proj is not None:
+        s_out = dense_ffn_forward(xf, shared_up_proj, shared_down_proj)
+        if shared_expert_output_norm is not None:
+            s_out = rms_norm(s_out, shared_expert_output_norm, eps=rms_norm_eps)
+        out = out + s_out
+    return out
 
 
 # ---------------------------------------------------------------------------
@@ -727,9 +953,14 @@ def compress_slbf(
     mode: str = "up_only",
     gauge_fix: bool = True,
     factor_qtype: str = "BF16",
+    device: Optional[str] = None,
+    materialize_recon: bool = True,
 ) -> Dict[str, Any]:
-    """Data-free Shared Low-rank Basis Factorization across all experts (GPU+CPU)."""
+    """Streaming Gram-matrix exact SVD for Shared Low-rank Basis Factorization across all experts."""
     from .quant_sim import quantize_dequantize, quantized_nbytes
+
+    if mode not in ("up_only", "up_down"):
+        raise ValueError(f"Unknown SLBF mode: {mode}")
 
     is_t = _is_torch(up_proj)
     num_experts = up_proj.shape[0]
@@ -738,59 +969,118 @@ def compress_slbf(
     up = orient_moe_experts(up_proj, num_experts, hidden_size, mid)
     down = orient_moe_experts(down_proj, num_experts, mid, hidden_size)
 
-    if gauge_fix:
-        up, down, _ = apply_relu2_gauge_fixing(up, down)
-
     r_u = min(rank_up, hidden_size, num_experts * mid)
     r_d = min(rank_down or rank_up, hidden_size, num_experts * mid)
 
     if is_t:
-        up_f = up.to(torch.float32)
-        down_f = down.to(torch.float32)
-        up_flat = up_f.reshape(num_experts * mid, hidden_size)
-        gram_u = up_flat.T @ up_flat
+        compute_dev = torch.device(device) if device is not None else up_proj.device
+        gram_u = torch.zeros((hidden_size, hidden_size), dtype=torch.float32, device=compute_dev)
+        gram_d = (
+            torch.zeros((hidden_size, hidden_size), dtype=torch.float32, device=compute_dev)
+            if mode == "up_down"
+            else None
+        )
+        gauge_scales = (
+            torch.empty((num_experts, mid), dtype=torch.float32, device=compute_dev)
+            if gauge_fix
+            else None
+        )
+
+        eps = 1e-8
+        for e in range(num_experts):
+            u_e = up[e].to(device=compute_dev, dtype=torch.float32)
+            d_e = down[e].to(device=compute_dev, dtype=torch.float32) if (gauge_fix or mode == "up_down") else None
+            if gauge_fix:
+                assert d_e is not None and gauge_scales is not None
+                u_norm = u_e.norm(dim=-1)
+                d_norm = d_e.norm(dim=-2)
+                s_e = torch.pow((d_norm + eps) / (u_norm + eps), 1.0 / 3.0).clamp(1e-3, 1e3)
+                u_e = u_e * s_e.unsqueeze(-1)
+                d_e = d_e / (s_e * s_e).unsqueeze(-2)
+                gauge_scales[e] = s_e
+            gram_u.addmm_(u_e.T, u_e)
+            if gram_d is not None:
+                assert d_e is not None
+                gram_d.addmm_(d_e, d_e.T)
+            del u_e, d_e
+
         _, eigvecs_u = torch.linalg.eigh(gram_u)
         basis_up = eigvecs_u.flip(dims=[1])[:, :r_u].T.contiguous()
-        coeff_up = (up_flat @ basis_up.T).reshape(num_experts, mid, r_u)
+        del gram_u, eigvecs_u
         if factor_qtype != "BF16":
             basis_up = quantize_dequantize(basis_up, factor_qtype)
-            coeff_up = quantize_dequantize(coeff_up, factor_qtype)
-        up_recon = (coeff_up.reshape(-1, r_u) @ basis_up).reshape(num_experts, mid, hidden_size)
-        nbytes_up = quantized_nbytes(tuple(coeff_up.shape), factor_qtype) + quantized_nbytes(tuple(basis_up.shape), factor_qtype)
 
-        down_recon = down_f
+        nbytes_up = quantized_nbytes((num_experts, mid, r_u), factor_qtype) + quantized_nbytes(
+            tuple(basis_up.shape), factor_qtype
+        )
+
         basis_down = None
-        coeff_down = None
-        nbytes_down = quantized_nbytes(tuple(down_f.shape), "BF16")
-        if mode == "up_down":
-            down_flat = down_f.swapaxes(0, 1).reshape(hidden_size, num_experts * mid)
-            gram_d = down_flat @ down_flat.T
+        if gram_d is not None:
             _, eigvecs_d = torch.linalg.eigh(gram_d)
             basis_down = eigvecs_d.flip(dims=[1])[:, :r_d].contiguous()
-            coeff_down_flat = basis_down.T @ down_flat
-            coeff_down = coeff_down_flat.reshape(r_d, num_experts, mid).swapaxes(0, 1).contiguous()
+            del gram_d, eigvecs_d
             if factor_qtype != "BF16":
                 basis_down = quantize_dequantize(basis_down, factor_qtype)
-                coeff_down = quantize_dequantize(coeff_down, factor_qtype)
-            down_recon = torch.einsum("hr,erm->ehm", basis_down, coeff_down)
-            nbytes_down = quantized_nbytes(tuple(coeff_down.shape), factor_qtype) + quantized_nbytes(tuple(basis_down.shape), factor_qtype)
-        elif mode != "up_only":
-            raise ValueError(f"Unknown SLBF mode: {mode}")
+            nbytes_down = quantized_nbytes((num_experts, r_d, mid), factor_qtype) + quantized_nbytes(
+                tuple(basis_down.shape), factor_qtype
+            )
+        else:
+            nbytes_down = quantized_nbytes((num_experts, hidden_size, mid), "BF16")
 
-        up_cos = cosine_similarity(up_f, up_recon)
-        down_cos = cosine_similarity(down_f, down_recon)
+        up_recon = None
+        down_recon = None
+        coeff_up = None
+        coeff_down = None
+        up_cos = None
+        down_cos = None
+
+        if materialize_recon:
+            up_recon = torch.empty((num_experts, mid, hidden_size), dtype=up_proj.dtype, device=up_proj.device)
+            down_recon = torch.empty((num_experts, hidden_size, mid), dtype=down_proj.dtype, device=down_proj.device)
+            coeff_up = torch.empty((num_experts, mid, r_u), dtype=torch.float32, device=up_proj.device)
+            coeff_down = (
+                torch.empty((num_experts, r_d, mid), dtype=torch.float32, device=down_proj.device)
+                if mode == "up_down"
+                else None
+            )
+            for e in range(num_experts):
+                u_e = up[e].to(device=compute_dev, dtype=torch.float32)
+                d_e = down[e].to(device=compute_dev, dtype=torch.float32)
+                if gauge_scales is not None:
+                    s_e = gauge_scales[e]
+                    u_e = u_e * s_e.unsqueeze(-1)
+                    d_e = d_e / (s_e * s_e).unsqueeze(-2)
+                c_u = u_e @ basis_up.T
+                if factor_qtype != "BF16":
+                    c_u = quantize_dequantize(c_u, factor_qtype)
+                coeff_up[e] = c_u.to(device=up_proj.device)
+                up_recon[e] = (c_u @ basis_up).to(device=up_proj.device, dtype=up_proj.dtype)
+                if mode == "up_down":
+                    assert basis_down is not None and coeff_down is not None
+                    c_d = basis_down.T @ d_e
+                    if factor_qtype != "BF16":
+                        c_d = quantize_dequantize(c_d, factor_qtype)
+                    coeff_down[e] = c_d.to(device=down_proj.device)
+                    down_recon[e] = (basis_down @ c_d).to(device=down_proj.device, dtype=down_proj.dtype)
+                else:
+                    down_recon[e] = d_e.to(device=down_proj.device, dtype=down_proj.dtype)
+                del u_e, d_e, c_u
+            up_cos = cosine_similarity(up.to(torch.float32), up_recon.to(torch.float32))
+            down_cos = cosine_similarity(down.to(torch.float32), down_recon.to(torch.float32))
+
         return {
             "method": f"SLBF-{mode}-{factor_qtype}",
             "mode": mode,
             "factor_qtype": factor_qtype,
             "rank_up": r_u,
             "rank_down": r_d if mode == "up_down" else None,
-            "up_proj": up_recon.to(up_proj.dtype),
-            "down_proj": down_recon.to(down_proj.dtype),
+            "up_proj": up_recon,
+            "down_proj": down_recon,
             "basis_up": basis_up,
             "coeff_up": coeff_up,
             "basis_down": basis_down,
             "coeff_down": coeff_down,
+            "gauge_scales": gauge_scales,
             "nbytes_total": nbytes_up + nbytes_down,
             "nbytes_bf16": nbytes_up + nbytes_down,
             "up_weight_cos": up_cos,
@@ -803,40 +1093,54 @@ def compress_slbf(
 
     up_np = np.asarray(up, dtype=np.float32)
     down_np = np.asarray(down, dtype=np.float32)
+    gauge_scales_np = None
+    if gauge_fix:
+        up_np, down_np, gauge_scales_np = apply_relu2_gauge_fixing(up_np, down_np)
 
-    up_flat = up_np.reshape(num_experts * mid, hidden_size)
-    gram_u = up_flat.T @ up_flat
+    gram_u = np.zeros((hidden_size, hidden_size), dtype=np.float32)
+    gram_d = np.zeros((hidden_size, hidden_size), dtype=np.float32) if mode == "up_down" else None
+    for e in range(num_experts):
+        gram_u += up_np[e].T @ up_np[e]
+        if gram_d is not None:
+            gram_d += down_np[e] @ down_np[e].T
     _, eigvecs_u = np.linalg.eigh(gram_u)
     basis_up = eigvecs_u[:, ::-1][:, :r_u].T.astype(np.float32)
-    coeff_up = (up_flat @ basis_up.T).reshape(num_experts, mid, r_u).astype(np.float32)
     if factor_qtype != "BF16":
         basis_up = quantize_dequantize(basis_up, factor_qtype)
-        coeff_up = quantize_dequantize(coeff_up, factor_qtype)
-    up_recon = (coeff_up.reshape(-1, r_u) @ basis_up).reshape(num_experts, mid, hidden_size)
+    nbytes_up = quantized_nbytes((num_experts, mid, r_u), factor_qtype) + quantized_nbytes(basis_up.shape, factor_qtype)
 
-    nbytes_up = quantized_nbytes(coeff_up.shape, factor_qtype) + quantized_nbytes(basis_up.shape, factor_qtype)
-    down_recon = down_np
     basis_down = None
-    coeff_down = None
-    nbytes_down = quantized_nbytes(down_np.shape, "BF16")
-
-    if mode == "up_down":
-        down_flat = np.swapaxes(down_np, 0, 1).reshape(hidden_size, num_experts * mid)
-        gram_d = down_flat @ down_flat.T
+    if gram_d is not None:
         _, eigvecs_d = np.linalg.eigh(gram_d)
         basis_down = eigvecs_d[:, ::-1][:, :r_d].astype(np.float32)
-        coeff_down_flat = basis_down.T @ down_flat
-        coeff_down = np.swapaxes(coeff_down_flat.reshape(r_d, num_experts, mid), 0, 1).astype(np.float32)
         if factor_qtype != "BF16":
             basis_down = quantize_dequantize(basis_down, factor_qtype)
-            coeff_down = quantize_dequantize(coeff_down, factor_qtype)
-        down_recon = np.einsum("hr,erm->ehm", basis_down, coeff_down)
-        nbytes_down = quantized_nbytes(coeff_down.shape, factor_qtype) + quantized_nbytes(basis_down.shape, factor_qtype)
-    elif mode != "up_only":
-        raise ValueError(f"Unknown SLBF mode: {mode}")
+        nbytes_down = quantized_nbytes((num_experts, r_d, mid), factor_qtype) + quantized_nbytes(
+            basis_down.shape, factor_qtype
+        )
+    else:
+        nbytes_down = quantized_nbytes(down_np.shape, "BF16")
 
-    up_cos = cosine_similarity(up_np, up_recon)
-    down_cos = cosine_similarity(down_np, down_recon)
+    up_recon = None
+    down_recon = None
+    coeff_up = None
+    coeff_down = None
+    up_cos = None
+    down_cos = None
+    if materialize_recon:
+        coeff_up = np.einsum("emh,rh->emr", up_np, basis_up).astype(np.float32)
+        if factor_qtype != "BF16":
+            coeff_up = quantize_dequantize(coeff_up, factor_qtype)
+        up_recon = (coeff_up.reshape(-1, r_u) @ basis_up).reshape(num_experts, mid, hidden_size)
+        down_recon = down_np
+        if mode == "up_down":
+            assert basis_down is not None
+            coeff_down = np.einsum("hr,ehm->erm", basis_down, down_np).astype(np.float32)
+            if factor_qtype != "BF16":
+                coeff_down = quantize_dequantize(coeff_down, factor_qtype)
+            down_recon = np.einsum("hr,erm->ehm", basis_down, coeff_down)
+        up_cos = cosine_similarity(up_np, up_recon)
+        down_cos = cosine_similarity(down_np, down_recon)
 
     return {
         "method": f"SLBF-{mode}-{factor_qtype}",
@@ -850,6 +1154,7 @@ def compress_slbf(
         "coeff_up": coeff_up,
         "basis_down": basis_down,
         "coeff_down": coeff_down,
+        "gauge_scales": gauge_scales_np,
         "nbytes_total": nbytes_up + nbytes_down,
         "nbytes_bf16": nbytes_up + nbytes_down,
         "up_weight_cos": up_cos,
@@ -859,3 +1164,140 @@ def compress_slbf(
             "adds 1 extra GEMV per active expert (~5-12% decode overhead unless cached)."
         ),
     }
+
+
+def eval_slbf_moe_forward(
+    x: Any,
+    up_proj: Any,
+    down_proj: Any,
+    slbf_res: Dict[str, Any],
+    gate_kernel: Any,
+    router_bias: Any,
+    expert_output_norm: Any,
+    shared_up_proj: Optional[Any] = None,
+    shared_down_proj: Optional[Any] = None,
+    shared_expert_output_norm: Optional[Any] = None,
+    top_k: int = 8,
+    scaling_factor: float = 2.8284271247461903,
+    rms_norm_eps: float = 1e-12,
+) -> Any:
+    """Streaming SLBF MoE forward pass: computes C_e = U_r.T @ W_e and reconstructs per active expert."""
+    if slbf_res.get("up_proj") is not None and slbf_res.get("down_proj") is not None:
+        return moe_ffn_forward(
+            x,
+            slbf_res["up_proj"],
+            slbf_res["down_proj"],
+            gate_kernel,
+            router_bias,
+            expert_output_norm,
+            shared_up_proj=shared_up_proj,
+            shared_down_proj=shared_down_proj,
+            shared_expert_output_norm=shared_expert_output_norm,
+            top_k=top_k,
+            scaling_factor=scaling_factor,
+            rms_norm_eps=rms_norm_eps,
+        )
+
+    from .quant_sim import quantize_dequantize
+
+    hidden_size = x.shape[-1]
+    num_experts = up_proj.shape[0]
+    mid = up_proj.shape[1] if up_proj.shape[2] == hidden_size else up_proj.shape[2]
+    up = orient_moe_experts(up_proj, num_experts, in_features=hidden_size, out_features=mid)
+    down = orient_moe_experts(down_proj, num_experts, in_features=mid, out_features=hidden_size)
+
+    mode = slbf_res["mode"]
+    factor_qtype = slbf_res["factor_qtype"]
+    basis_up = slbf_res["basis_up"]
+    basis_down = slbf_res["basis_down"]
+    gauge_scales = slbf_res.get("gauge_scales")
+
+    topk_idx, topk_w, _ = sigmoid_topk_route(
+        x, gate_kernel, router_bias, top_k=top_k, scaling_factor=scaling_factor
+    )
+
+    if _is_torch(x):
+        xf = x.to(torch.float32)
+        out = torch.zeros_like(xf)
+        exp_norm = expert_output_norm.to(device=x.device, dtype=torch.float32)
+        b_up = basis_up.to(device=x.device, dtype=torch.float32)
+        b_down = basis_down.to(device=x.device, dtype=torch.float32) if basis_down is not None else None
+
+        for e in torch.unique(topk_idx).tolist():
+            mask = topk_idx == e
+            tok_pos, slot_pos = torch.nonzero(mask, as_tuple=True)
+            xe = xf[tok_pos]
+            u_e = up[e].to(device=x.device, dtype=torch.float32)
+            d_e = down[e].to(device=x.device, dtype=torch.float32)
+            if gauge_scales is not None:
+                s_e = gauge_scales[e].to(device=x.device, dtype=torch.float32)
+                u_e = u_e * s_e.unsqueeze(-1)
+                d_e = d_e / (s_e * s_e).unsqueeze(-2)
+            c_u = u_e @ b_up.T
+            if factor_qtype != "BF16":
+                c_u = quantize_dequantize(c_u, factor_qtype)
+            u_rec = (c_u @ b_up).to(up_proj.dtype).to(torch.float32)
+            del u_e, c_u
+            h = relu2(xe @ u_rec.T)
+            del u_rec
+            if mode == "up_down":
+                assert b_down is not None
+                c_d = b_down.T @ d_e
+                if factor_qtype != "BF16":
+                    c_d = quantize_dequantize(c_d, factor_qtype)
+                d_rec = (b_down @ c_d).to(down_proj.dtype).to(torch.float32)
+                del c_d
+            else:
+                d_rec = d_e.to(down_proj.dtype).to(torch.float32)
+            del d_e
+            ye = rms_norm(h @ d_rec.T, exp_norm[e], eps=rms_norm_eps)
+            del d_rec, h
+            we = topk_w[tok_pos, slot_pos]
+            out.index_add_(0, tok_pos, ye * we.unsqueeze(-1))
+            del ye
+
+        if shared_up_proj is not None and shared_down_proj is not None:
+            s_out = dense_ffn_forward(xf, shared_up_proj, shared_down_proj)
+            if shared_expert_output_norm is not None:
+                s_out = rms_norm(s_out, shared_expert_output_norm, eps=rms_norm_eps)
+            out = out + s_out
+        return out.to(x.dtype)
+
+    xf = np.asarray(x, dtype=np.float32)
+    exp_norm = np.asarray(expert_output_norm, dtype=np.float32)
+    out = np.zeros_like(xf)
+    b_up = np.asarray(basis_up, dtype=np.float32)
+    b_down = np.asarray(basis_down, dtype=np.float32) if basis_down is not None else None
+
+    for e in np.unique(topk_idx).tolist():
+        tok_pos, slot_pos = np.where(topk_idx == e)
+        xe = xf[tok_pos]
+        u_e = np.asarray(up[e], dtype=np.float32)
+        d_e = np.asarray(down[e], dtype=np.float32)
+        if gauge_scales is not None:
+            s_e = np.asarray(gauge_scales[e], dtype=np.float32)
+            u_e = u_e * s_e[:, None]
+            d_e = d_e / (s_e * s_e)[None, :]
+        c_u = u_e @ b_up.T
+        if factor_qtype != "BF16":
+            c_u = quantize_dequantize(c_u, factor_qtype)
+        u_rec = c_u @ b_up
+        h = relu2(xe @ u_rec.T)
+        if mode == "up_down":
+            assert b_down is not None
+            c_d = b_down.T @ d_e
+            if factor_qtype != "BF16":
+                c_d = quantize_dequantize(c_d, factor_qtype)
+            d_rec = b_down @ c_d
+        else:
+            d_rec = d_e
+        ye = rms_norm(h @ d_rec.T, exp_norm[e], eps=rms_norm_eps)
+        we = topk_w[tok_pos, slot_pos]
+        np.add.at(out, tok_pos, ye * we[:, None])
+
+    if shared_up_proj is not None and shared_down_proj is not None:
+        s_out = dense_ffn_forward(xf, shared_up_proj, shared_down_proj)
+        if shared_expert_output_norm is not None:
+            s_out = rms_norm(s_out, shared_expert_output_norm, eps=rms_norm_eps)
+        out = out + s_out
+    return out

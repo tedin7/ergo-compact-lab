@@ -1,0 +1,80 @@
+{
+  "gpu": "NVIDIA A100-SXM4-40GB",
+  "tensor_shape": [
+    256,
+    8192
+  ],
+  "parity": [
+    {
+      "qtype": "Q8_0",
+      "imatrix": false,
+      "c_sqnr_db": 45.4291,
+      "gpu_sqnr_db": 45.4343,
+      "abs_diff_db": 0.0052,
+      "passed": true
+    },
+    {
+      "qtype": "Q8_0",
+      "imatrix": true,
+      "c_sqnr_db": 45.4291,
+      "gpu_sqnr_db": 45.4343,
+      "abs_diff_db": 0.0052,
+      "passed": true
+    },
+    {
+      "qtype": "Q2_K",
+      "imatrix": false,
+      "c_sqnr_db": 10.561,
+      "gpu_sqnr_db": 10.7321,
+      "abs_diff_db": 0.1711,
+      "passed": true
+    },
+    {
+      "qtype": "Q2_K",
+      "imatrix": true,
+      "c_sqnr_db": 11.3057,
+      "gpu_sqnr_db": 10.986,
+      "abs_diff_db": 0.3197,
+      "passed": true
+    },
+    {
+      "qtype": "Q4_K",
+      "imatrix": false,
+      "c_sqnr_db": 22.9297,
+      "gpu_sqnr_db": 22.5916,
+      "abs_diff_db": 0.3382,
+      "passed": true
+    },
+    {
+      "qtype": "Q4_K",
+      "imatrix": true,
+      "c_sqnr_db": 22.9071,
+      "gpu_sqnr_db": 22.582,
+      "abs_diff_db": 0.3251,
+      "passed": true
+    },
+    {
+      "qtype": "IQ2_XXS",
+      "imatrix": false,
+      "c_sqnr_db": 9.2791,
+      "gpu_sqnr_db": 9.3233,
+      "abs_diff_db": 0.0442,
+      "passed": true
+    },
+    {
+      "qtype": "IQ2_XXS",
+      "imatrix": true,
+      "c_sqnr_db": 9.1269,
+      "gpu_sqnr_db": 8.9627,
+      "abs_diff_db": 0.1642,
+      "passed": true
+    }
+  ],
+  "bench_4096x8192_s": {
+    "Q8_0": 0.0017,
+    "Q4_K": 0.0152,
+    "Q2_K": 0.0193,
+    "IQ2_XXS": 0.1297
+  },
+  "all_passed": true
+}
