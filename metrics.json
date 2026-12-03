@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T11:53:24+01:00",
+  "updated_at": "2026-12-03T12:44:25+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -3990,7 +3990,7 @@
     "gpu": "NVIDIA A100-SXM4-40GB",
     "gpu_fallback_reason": "G4 HTTP 503 (3x), H100 HTTP 503 (2x)",
     "streaming_mode": "ssd_streaming_sp_moe",
-    "last_completed_layer": 36,
+    "last_completed_layer": 44,
     "spare_allocation": {
       "H_bar": [
         0.0,
@@ -4766,6 +4766,102 @@
         "down_qtype": "IQ2_XXS",
         "elapsed_s": 377.943,
         "df_tmp_free_gb": 113.14,
+        "ram_avail_gb": 78.43
+      },
+      "37": {
+        "stage": "moe",
+        "k_l": 127,
+        "rel_l2": 0.01558,
+        "sqnr_db": 36.149,
+        "H_bar": 2.027487,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 375.511,
+        "df_tmp_free_gb": 110.87,
+        "ram_avail_gb": 78.4
+      },
+      "38": {
+        "stage": "moe",
+        "k_l": 153,
+        "rel_l2": 0.015375,
+        "sqnr_db": 36.264,
+        "H_bar": 2.028655,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 388.78,
+        "df_tmp_free_gb": 108.18,
+        "ram_avail_gb": 78.41
+      },
+      "39": {
+        "stage": "moe",
+        "k_l": 156,
+        "rel_l2": 0.024478,
+        "sqnr_db": 32.224,
+        "H_bar": 2.03607,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 389.446,
+        "df_tmp_free_gb": 105.44,
+        "ram_avail_gb": 78.39
+      },
+      "40": {
+        "stage": "moe",
+        "k_l": 161,
+        "rel_l2": 0.017037,
+        "sqnr_db": 35.372,
+        "H_bar": 2.013441,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 393.627,
+        "df_tmp_free_gb": 102.62,
+        "ram_avail_gb": 78.43
+      },
+      "41": {
+        "stage": "moe",
+        "k_l": 154,
+        "rel_l2": 0.012311,
+        "sqnr_db": 38.194,
+        "H_bar": 2.02206,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 391.164,
+        "df_tmp_free_gb": 99.91,
+        "ram_avail_gb": 78.43
+      },
+      "42": {
+        "stage": "moe",
+        "k_l": 112,
+        "rel_l2": 0.015685,
+        "sqnr_db": 36.09,
+        "H_bar": 2.026772,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 359.565,
+        "df_tmp_free_gb": 97.88,
+        "ram_avail_gb": 78.42
+      },
+      "43": {
+        "stage": "moe",
+        "k_l": 178,
+        "rel_l2": 0.010925,
+        "sqnr_db": 39.232,
+        "H_bar": 2.007469,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 407.377,
+        "df_tmp_free_gb": 94.78,
+        "ram_avail_gb": 78.43
+      },
+      "44": {
+        "stage": "moe",
+        "k_l": 133,
+        "rel_l2": 0.01414,
+        "sqnr_db": 36.991,
+        "H_bar": 2.022212,
+        "up_qtype": "IQ2_XXS",
+        "down_qtype": "IQ2_XXS",
+        "elapsed_s": 375.87,
+        "df_tmp_free_gb": 92.41,
         "ram_avail_gb": 78.43
       }
     },
