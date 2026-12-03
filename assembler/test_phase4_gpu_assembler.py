@@ -353,3 +353,34 @@ def test_main_pass1_synthetic_spare_scaling(tmp_path: Path, capsys: pytest.Captu
     out = capsys.readouterr().out
     assert "[pass1] L00/7" in out
     assert "[pass1] L07/7" in out
+
+
+def test_orient_shared_proj_torch_square_transpose() -> None:
+    sh_raw = torch.arange(16, dtype=torch.float32).reshape(4, 4)
+    x = torch.tensor([[1.0, 2.0, -1.0, 0.5], [0.25, -0.5, 3.0, 1.5]], dtype=torch.float32)
+
+    sh_gguf = p4.orient_shared_proj_torch(sh_raw, 4, 4, transpose_square=True)
+    assert sh_gguf.is_contiguous()
+    assert torch.equal(sh_gguf, sh_raw.T)
+    assert torch.allclose(x @ sh_gguf.T, x @ sh_raw)
+
+    sh_gguf_no_t = p4.orient_shared_proj_torch(sh_raw, 4, 4, transpose_square=False)
+    assert torch.equal(sh_gguf_no_t, sh_raw)
+
+    sh_rect = torch.arange(24, dtype=torch.float32).reshape(4, 6)
+    sh_rect_gguf = p4.orient_shared_proj_torch(sh_rect, 4, 6, transpose_square=True)
+    assert sh_rect_gguf.shape == (6, 4)
+    assert torch.allclose(x @ sh_rect_gguf.T, x @ sh_rect)
+
+    remote = p4.RemoteErgoShardProvider(num_layers=1)
+    assert remote.real_ergo_orientation is True
+    synth = p4.SyntheticShardProvider(_synthetic_8l_config(), real_ergo_orientation=True)
+    l1_tensors = synth.shard_for_stage(1)._tensors
+    assert l1_tensors["layers.1.feed_forward.shared_up_proj"].shape == (
+        _synthetic_8l_config()["hidden_size"],
+        _synthetic_8l_config()["shared_intermediate_size"],
+    )
+    assert l1_tensors["layers.1.feed_forward.shared_down_proj"].shape == (
+        _synthetic_8l_config()["shared_intermediate_size"],
+        _synthetic_8l_config()["hidden_size"],
+    )

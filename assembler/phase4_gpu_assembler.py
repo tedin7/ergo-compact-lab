@@ -383,6 +383,7 @@ class RemoteErgoShardProvider:
         self.revision = revision
         self.num_layers = num_layers
         self.token = token
+        self.real_ergo_orientation: bool = True
         self._shards: dict[int, RemoteSafetensorsShard] = {}
 
     def shard_for_stage(self, stage_idx: int) -> RemoteSafetensorsShard:
@@ -405,7 +406,7 @@ class SyntheticShardProvider:
     - wqkv: [out, in], wo: [out, in]
     - gate_kernel: [hid, E]
     - up_proj: [E, hid, mid], down_proj: [E, mid, hid]
-    - shared_up_proj: [shared, hid], shared_down_proj: [hid, shared]
+    - shared_up_proj: [hid, shared], shared_down_proj: [shared, hid]
     """
 
     def __init__(self, config: dict[str, Any], seed: int = 42, real_ergo_orientation: bool = True) -> None:
@@ -473,8 +474,12 @@ class SyntheticShardProvider:
                 tensors[p + "feed_forward.router_bias"] = torch.randn((n_exp,), generator=gen, dtype=torch.float32) * 0.1
                 tensors[p + "feed_forward.expert_output_norm.scale"] = ones_f32((n_exp, dim))
                 tensors[p + "feed_forward.shared_expert_output_norm.scale"] = ones_f32((dim,))
-                tensors[p + "feed_forward.shared_up_proj"] = rand_bf16((shared, dim), 0.03)
-                tensors[p + "feed_forward.shared_down_proj"] = rand_bf16((dim, shared), 0.03)
+                if self.real_ergo_orientation:
+                    tensors[p + "feed_forward.shared_up_proj"] = rand_bf16((dim, shared), 0.03)
+                    tensors[p + "feed_forward.shared_down_proj"] = rand_bf16((shared, dim), 0.03)
+                else:
+                    tensors[p + "feed_forward.shared_up_proj"] = rand_bf16((shared, dim), 0.03)
+                    tensors[p + "feed_forward.shared_down_proj"] = rand_bf16((dim, shared), 0.03)
 
         self._cache[stage_idx] = tensors
         return tensors
@@ -534,6 +539,27 @@ def orient_gate_kernel_torch(w: torch.Tensor, num_experts: int, hidden_size: int
 def orient_moe_expert_torch(w_e: torch.Tensor, in_features: int, out_features: int) -> torch.Tensor:
     """Return single 2D expert matrix in [out_features, in_features] contiguous layout."""
     return orient_linear_torch(w_e, in_features=in_features, out_features=out_features)
+
+
+def orient_shared_proj_torch(
+    w: torch.Tensor, in_features: int, out_features: int, transpose_square: bool = True
+) -> torch.Tensor:
+    """Return shared expert projection in [out_features, in_features] contiguous layout.
+
+    In Amazon-FMR/Ergo-bf16, shared_up_proj and shared_down_proj are stored in
+    [in_features, out_features] layout. When hidden_size == shared_intermediate_size
+    (e.g. 8192x8192), shape alone is ambiguous, so square weights must be transposed
+    unconditionally when transpose_square=True.
+    """
+    if w.ndim != 2:
+        raise ValueError(f"Expected 2D shared proj weight, got {tuple(w.shape)}")
+    if in_features == out_features and transpose_square:
+        if tuple(w.shape) != (in_features, out_features):
+            raise ValueError(
+                f"Cannot orient shared proj {tuple(w.shape)} to ({out_features}, {in_features})"
+            )
+        return w.T.contiguous()
+    return orient_linear_torch(w, in_features=in_features, out_features=out_features)
 
 
 @torch.no_grad()
@@ -1172,11 +1198,17 @@ def run_pass1(
             r_bias = shard.fetch_tensor(p + "feed_forward.router_bias", n_threads=n_threads).to(dev)
             exp_norm = shard.fetch_tensor(p + "feed_forward.expert_output_norm.scale", n_threads=n_threads).to(dev)
             sh_norm = shard.fetch_tensor(p + "feed_forward.shared_expert_output_norm.scale", n_threads=n_threads).to(dev)
-            sh_up = orient_linear_torch(
-                shard.fetch_tensor(p + "feed_forward.shared_up_proj", n_threads=n_threads), dim, shared
+            sh_up = orient_shared_proj_torch(
+                shard.fetch_tensor(p + "feed_forward.shared_up_proj", n_threads=n_threads),
+                dim,
+                shared,
+                transpose_square=getattr(provider, "real_ergo_orientation", True),
             ).to(device=dev, dtype=torch.float32)
-            sh_down = orient_linear_torch(
-                shard.fetch_tensor(p + "feed_forward.shared_down_proj", n_threads=n_threads), shared, dim
+            sh_down = orient_shared_proj_torch(
+                shard.fetch_tensor(p + "feed_forward.shared_down_proj", n_threads=n_threads),
+                shared,
+                dim,
+                transpose_square=getattr(provider, "real_ergo_orientation", True),
             ).to(device=dev, dtype=torch.float32)
 
             topk_idx, topk_w, _ = sigmoid_topk_route(
@@ -1939,11 +1971,17 @@ def run_pass2(
                 r_bias = shard.fetch_tensor(p + "feed_forward.router_bias", n_threads=n_threads).to(dev)
                 exp_norm = shard.fetch_tensor(p + "feed_forward.expert_output_norm.scale", n_threads=n_threads).to(dev)
                 sh_norm = shard.fetch_tensor(p + "feed_forward.shared_expert_output_norm.scale", n_threads=n_threads).to(dev)
-                sh_up = orient_linear_torch(
-                    shard.fetch_tensor(p + "feed_forward.shared_up_proj", n_threads=n_threads), dim, shared
+                sh_up = orient_shared_proj_torch(
+                    shard.fetch_tensor(p + "feed_forward.shared_up_proj", n_threads=n_threads),
+                    dim,
+                    shared,
+                    transpose_square=getattr(provider, "real_ergo_orientation", True),
                 ).to(dev)
-                sh_dn = orient_linear_torch(
-                    shard.fetch_tensor(p + "feed_forward.shared_down_proj", n_threads=n_threads), shared, dim
+                sh_dn = orient_shared_proj_torch(
+                    shard.fetch_tensor(p + "feed_forward.shared_down_proj", n_threads=n_threads),
+                    shared,
+                    dim,
+                    transpose_square=getattr(provider, "real_ergo_orientation", True),
                 ).to(dev)
 
                 # Route first so central layers only fetch active experts (+ extra up to k_l if needed)
