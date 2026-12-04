@@ -95,3 +95,25 @@ Ogni decisione presa (o strategia scartata) viene registrata qui in poche righe 
   - `TOTAL ergo_rows (b=1)`: **`151.11 -> 8.67 ms` (`17.4x`)** (`ERGO_GATHER` `41.35 -> 0 ms`, `ERGO_ROUTE` `51.81 -> 4.36 ms`, `ERGO_RELU2` `23.01 -> 1.50 ms`, `ERGO_MIX` `14.29 -> 1.34 ms`, `ERGO_NORM` `12.58 -> 1.20 ms`, `ERGO_SUM` `8.06 -> 0.28 ms`), parita `ERGO_MIX max_abs_err = 3.58e-7 PASS` e `ERGO_SUM max_abs_err = 0.000e+00 PASS`.
   - Banda `kernel_ergo_project_t` 8-warp & H2D: `Q8_0 head` **`1,418.5 GB/s`** (79% del picco GDDR7 Blackwell `1,792 GB/s`), `Q4_K shared` **`1,060.3 GB/s`**, `Q8_0 QKV` **`922.6 GB/s`**, `IQ2_XXS down` `0.059 -> 0.046 ms` (`+28%`), `Pinned H2D` **`54.1 GB/s`** (PCIe Gen5).
   - `make test-ergo-gpu`: **35/35 PASS** (`~2e-6` max error).
+
+### [2026-12-04] D017 — Audit forense QA Livello 2 52/52, verdetto onesto condizionato, chiusura Fase 5 e policy `CONTRIBUTING.md` per micro-PR `antirez/ds4`
+- **Decisione:** Chiudere la Fase 4 e la Fase 5 registrando il verdetto onesto condizionato (`CONDITIONAL_PASS`, zero falsi PASS) basato sulla suite completa `qa/phase4_g4_full52_qa.json` (`--think-mode default --max-tokens 2048` su G4 Blackwell `OPT4 sm_120a`), e vincolare qualsiasi futura micro-PR upstream su `antirez/ds4` al rispetto integrale di `CONTRIBUTING.md`:
+  1. **Risultati QA Livello 2 `52/52` vs baseline BF16 OpenRouter (`qa/openrouter_baseline.json`):**
+     - **Totale:** **`44/52 (84.6%)`** automated FAIL vs BF16 **`47/52 (90.4%)`** (`-5.8 pp`, **`49/52 = 94.2%`** accordo task-per-task). Consumo totale: `8,412` prompt + `30,719` completion = `39,131` token in `2,571.08s`.
+     - **Coding (Py+C):** `18/20 (90.0%)` PASS (`12/12` Python 100%, `6/8` C) vs BF16 `19/20 (95.0%)` (`-5.0 pp`).
+     - **Math:** `12/15 (80.0%)` PASS vs BF16 `14/15 (93.3%)` (`-13.3 pp`).
+     - **Think closure:** `15/15 (100.0%)` PASS vs BF16 `15/15 (100.0%)` (`0.0 pp`).
+     - **Strict JSON:** `10/10 (100.0%)` PASS vs BF16 `10/10 (100.0%)` (`0.0 pp`).
+     - **NIAH (`>512` tok: `1,650` & `3,212` tok):** `2/2 (100.0%)` PASS vs BF16 `2/2 (100.0%)` (`0.0 pp`).
+     - **Italian (keyword check automatico):** `2/5 (40.0%)` FAIL vs BF16 `2/5 (40.0%)` (`0.0 pp` delta — `5/5` italiano nativo fluido verificato manualmente).
+     - **Collassi:** `3` flag dell'euristica automatica (`py_04_merge_intervals`, `py_05_coin_change`, `c_05_kadane`), tutti e 3 falsi positivi su task PASS -> **veri collassi degenerati = `0/52`** (vs `1` su BF16 `c_03_gcd`).
+     - **Esatte 3 regressioni reali vs BF16:** `c_07_crc32` (`0xEDB88321` vs `0xEDB88320`), `math_04` (`lambda=3` vs `6`), `math_14` (`gcd=42` vs `21`).
+  2. **Benchmark end-to-end `OPT4 sm_120a` su RTX PRO 6000 Blackwell (`95.6 GiB` VRAM, `176 GiB` RAM):**
+     - `VmRSS`: `0.41–0.84 GiB` (vs `93.0 GiB` baseline pre-Patch `0002`).
+     - VRAM: `93,303–93,333 / 97,887 MiB` (`4.5 GiB` margine).
+     - Disk read steady: `0.0 MB/s` (`173–174 GiB` Linux OS page cache).
+     - Prefill: `33.52 tok/s` (`64` tok) fino a `133.53–142.91 tok/s` (`3,212` tok `niah_2048` — fino a `840x` rispetto a `0.17 tok/s` baseline).
+     - Decode: `9.2–10.1 tok/s` sostenuto (`11.94 tok/s` peak chunk, `9.36 tok/s` a `ctx=3,312` — `70x–92x` rispetto a `0.11–0.13 tok/s` baseline).
+  3. **Raccomandazione conservativa:** Per workload sensibili ad aritmetica esatta / costanti bit-level, raccomandare un fallback conservativo da **`~255–280 GB`** (es. `down_proj` centrale a `Q2_K` o pruning meno aggressivo).
+  4. **Policy `CONTRIBUTING.md` per `antirez/ds4`:** Nessuna PR upstream verra aperta su `antirez/ds4` senza aver eseguito e superato l'intera suite richiesta (`make test`, `make cpu`, `make cuda-regression`, `ds4-bench`) ed ottenuto approvazione esplicita dell'utente.
+- **Motivo:** Garantire trasparenza assoluta sui numeri reali misurati (evitando falsi PASS su `44/52`), documentare il salto prestazionale end-to-end su Blackwell (`70x–840x`) e proteggere la qualita delle eventuali micro-PR verso `antirez/ds4`.

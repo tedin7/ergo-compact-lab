@@ -2,7 +2,7 @@
   "project": "ergo-compact-lab",
   "target_max_gb": 195.0,
   "created_at": "2026-12-02T23:36:00+01:00",
-  "updated_at": "2026-12-03T14:36:38+01:00",
+  "updated_at": "2026-12-04T07:30:00+01:00",
   "confirmed_recipe": "Candidate_G_edge256_cent154_Q8emboattnl0_Q4sh_centIQ2",
   "confirmed_recipe_decision": "D011",
   "confirmed_recipe_details": {
@@ -5098,5 +5098,173 @@
     "pass1_last_completed_layer": 63,
     "ewu_enabled": false,
     "token_rarity_weighting_enabled": true
+  },
+  "phase4_g4_benchmarks": {
+    "vm_name": "ergo-fast-g4",
+    "gpu": "NVIDIA RTX PRO 6000 Blackwell Server Edition",
+    "cuda_arch": "sm_120a",
+    "cuda_version": "13.0",
+    "vram_total_gib": 95.6,
+    "host_ram_total_gib": 176.0,
+    "build_profile": "OPT4 sm_120a (patches 0001..0004 on exp/ergo-compact-support)",
+    "memory": {
+      "host_vmrss_gib": [
+        0.41,
+        0.84
+      ],
+      "baseline_vmrss_gib": 93.0,
+      "vram_used_mib": [
+        93303,
+        93333
+      ],
+      "vram_total_mib": 97887,
+      "vram_margin_gib": 4.5,
+      "steady_disk_read_mbs": 0.0,
+      "os_page_cache_gib": [
+        173,
+        174
+      ]
+    },
+    "speed": {
+      "prefill_tok_s_64tok": 33.52,
+      "prefill_tok_s_3212tok_niah_2048": [
+        133.53,
+        142.91
+      ],
+      "prefill_baseline_tok_s": 0.17,
+      "prefill_speedup_max_x": 840,
+      "decode_sustained_tok_s": [
+        9.2,
+        10.1
+      ],
+      "decode_peak_chunk_tok_s": 11.94,
+      "decode_ctx_3312_tok_s": 9.36,
+      "decode_baseline_tok_s": [
+        0.11,
+        0.13
+      ],
+      "decode_speedup_x": [
+        70,
+        92
+      ]
+    }
+  },
+  "phase4_level2_qa_full52": {
+    "source_file": "qa/phase4_g4_full52_qa.json",
+    "backend": "ds4-server",
+    "think_mode": "default",
+    "max_tokens": 2048,
+    "automated_passed": false,
+    "counts": {
+      "coding": "18/20",
+      "math": "12/15",
+      "think_closure": "15/15",
+      "json": "10/10",
+      "italian": "2/5",
+      "niah": "2/2",
+      "total": "44/52",
+      "collapses": 3
+    },
+    "scores": {
+      "coding": 0.9,
+      "math": 0.8,
+      "think_closure": 1.0,
+      "json": 1.0,
+      "italian": 0.4,
+      "niah": 1.0,
+      "overall": 0.8461538461538461
+    },
+    "coding_breakdown": {
+      "python": "12/12",
+      "c": "6/8",
+      "total": "18/20",
+      "bf16_baseline": "19/20",
+      "delta_pp": -5.0
+    },
+    "math_vs_bf16": {
+      "compact": "12/15",
+      "bf16_baseline": "14/15",
+      "delta_pp": -13.3
+    },
+    "italian_audit": {
+      "automated_kw_check": "2/5",
+      "bf16_automated_kw_check": "2/5",
+      "delta_pp": 0.0,
+      "human_verified_fluent_native": "5/5"
+    },
+    "collapses_automated_flagged": [
+      {
+        "task_id": "py_04_merge_intervals",
+        "reasons": [
+          "8gram_loop:5x:merged = [] for..."
+        ]
+      },
+      {
+        "task_id": "py_05_coin_change",
+        "reasons": [
+          "nan_inf_marker:inf"
+        ]
+      },
+      {
+        "task_id": "c_05_kadane",
+        "reasons": [
+          "8gram_loop:5x:int max_subarray(const int *a,..."
+        ]
+      }
+    ],
+    "collapses_audit": {
+      "automated_flagged_count": 3,
+      "false_positives_on_passing_tasks": 3,
+      "true_degenerate_collapses": 0,
+      "bf16_true_collapses": 1,
+      "bf16_collapse_task": "c_03_gcd"
+    },
+    "vs_bf16_openrouter_baseline": {
+      "compact_total": "44/52",
+      "compact_pct": 84.6,
+      "bf16_total": "47/52",
+      "bf16_pct": 90.4,
+      "delta_pp": -5.8,
+      "task_for_task_agreement": "49/52",
+      "task_for_task_agreement_pct": 94.2,
+      "exact_real_regressions": [
+        {
+          "task_id": "c_07_crc32",
+          "compact": "0xEDB88321",
+          "bf16": "0xEDB88320"
+        },
+        {
+          "task_id": "math_04",
+          "compact": "lambda=3",
+          "bf16": "6"
+        },
+        {
+          "task_id": "math_14",
+          "compact": "gcd=42",
+          "bf16": "21"
+        }
+      ]
+    },
+    "failures": [
+      "italian_gate: 2/5 (40.0%) < 80%",
+      "collapse_gate: 3 collapses detected"
+    ],
+    "usage": {
+      "prompt_tokens": 8412,
+      "completion_tokens": 30719,
+      "total_tokens": 39131
+    },
+    "elapsed_s": 2571.078
+  },
+  "phase5_final_verdict": {
+    "decision": "D017",
+    "status": "DONE",
+    "verdict": "CONDITIONAL_PASS",
+    "automated_qa_verdict": "FAIL (44/52 = 84.6% vs BF16 47/52 = 90.4%, zero fake PASS)",
+    "conservative_fallback_gb": "255-280",
+    "conservative_fallback_note": "Recommended for exact-arithmetic / bit-level workloads",
+    "upstream_pr_policy": "CONTRIBUTING.md-gated: zero PRs opened on antirez/ds4 without full make test + make cpu + make cuda-regression + ds4-bench + explicit user approval",
+    "vm_status": "ergo-fast-g4 alive awaiting user decision on ds4 upstream PR verification / HF upload",
+    "drive_staging_purge": "gdrive:_tmp_ergo_g4_transfer/ planned/completed"
   }
 }
