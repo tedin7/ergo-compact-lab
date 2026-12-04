@@ -39,6 +39,7 @@ from assembler.build_compact_gguf import (  # noqa: E402
 DEFAULT_METRICS_JSONL = Path(__file__).resolve().parent / "pass2_layer_metrics.jsonl"
 DEFAULT_SPARE_JSON = Path(__file__).resolve().parent / "spare_allocation.json"
 MAX_TOTAL_TENSOR_BYTES = 207_550_000_000  # 207.55 GB (<= 193.30 GiB)
+MAX_TOTAL_TENSOR_BYTES_V2 = 207_500_000_000  # 207.50 GB (<= 193.25 GiB)
 
 
 def load_pass2_layer_metrics(metrics_jsonl_path: Path | str) -> dict[int, dict[str, Any]]:
@@ -80,6 +81,56 @@ def _select_down_qtype(layer_idx: int, sqnr_db: float, sqnr_threshold: float = 3
     if 1 <= layer_idx <= 4 or 60 <= layer_idx <= 63:
         return "Q2_K"
     return "Q2_K" if sqnr_db < sqnr_threshold else "IQ2_XXS"
+
+
+def _layer_band_bounds_v2(layer_idx: int) -> tuple[int, int]:
+    """Return (k_min, k_max) bounds for Candidate H-v2 water-filling."""
+    if 1 <= layer_idx <= 4 or 61 <= layer_idx <= 63:
+        return 256, 256
+    if layer_idx == 20:
+        return 228, 228
+    if layer_idx == 28:
+        return 224, 224
+    if layer_idx in (10, 15, 16):
+        return 216, 224
+    if 5 <= layer_idx <= 16:
+        return 200, 224
+    if 17 <= layer_idx <= 24:
+        return 204, 228
+    if (25 <= layer_idx <= 30) or layer_idx == 35:
+        return 184, 208
+    if (31 <= layer_idx <= 34) or (36 <= layer_idx <= 43):
+        return 104, 136
+    if 44 <= layer_idx <= 56:
+        return 96, 104
+    if layer_idx == 60:
+        return 128, 136
+    # L57..L59
+    return 112, 136
+
+
+def _layer_band_id_v2(layer_idx: int) -> str:
+    """Return logical band ID for Candidate H-v2 per-band weight normalization."""
+    if 5 <= layer_idx <= 16:
+        return "early_mid"
+    if 17 <= layer_idx <= 24:
+        return "mid_core"
+    if (25 <= layer_idx <= 30) or layer_idx == 35:
+        return "mid_tail"
+    if (31 <= layer_idx <= 34) or (36 <= layer_idx <= 43):
+        return "transition"
+    if 44 <= layer_idx <= 56:
+        return "plateau"
+    if 57 <= layer_idx <= 60:
+        return "pre_output"
+    return "boundary"
+
+
+def _select_down_qtype_v2(layer_idx: int) -> str:
+    """Candidate H-v2: Q2_K only on the 7 boundary layers L01..L04 and L61..L63."""
+    if 1 <= layer_idx <= 4 or 61 <= layer_idx <= 63:
+        return "Q2_K"
+    return "IQ2_XXS"
 
 
 def _make_recipe_from_lists(
@@ -156,18 +207,30 @@ def build_candidate_h_recipe(
     metrics_jsonl_path: Path | str = DEFAULT_METRICS_JSONL,
     target_routed_gib: float = 173.98,
     config_path: Path | str = DEFAULT_CONFIG_PATH,
+    variant: str = "v2",
+    spare_json_path: Path | str = DEFAULT_SPARE_JSON,
 ) -> dict[str, Any]:
     """Build deterministic, byte-verified 64-layer Candidate H recipe from Pass 2 metrics."""
+    if variant not in ("v1", "v2"):
+        raise ValueError(f"Unsupported Candidate H variant: {variant!r}")
     config = json.loads(Path(config_path).read_text(encoding="utf-8"))
     num_layers = int(config["num_hidden_layers"])
     num_dense = int(config["num_dense_blocks"])
     metrics = load_pass2_layer_metrics(metrics_jsonl_path)
+
+    s_gap_list: list[float] | None = None
+    spare_path = Path(spare_json_path)
+    if spare_path.is_file():
+        spare_data = json.loads(spare_path.read_text(encoding="utf-8"))
+        if "S_gap" in spare_data and len(spare_data["S_gap"]) >= num_layers:
+            s_gap_list = [float(x) for x in spare_data["S_gap"]]
 
     up_qtype: list[str] = []
     down_qtype: list[str] = []
     bounds: dict[int, tuple[int, int]] = {}
     rel_l2: dict[int, float] = {}
     sqnr_db: dict[int, float] = {}
+    raw_weight: dict[int, float] = {}
 
     for l_idx in range(num_layers):
         if l_idx < num_dense:
@@ -178,43 +241,96 @@ def build_candidate_h_recipe(
         sqnr_db[l_idx] = float(m["sqnr_db"])
         rel_l2[l_idx] = max(1e-6, float(m["rel_l2"]))
         up_qtype.append("IQ2_XXS")
-        down_qtype.append(_select_down_qtype(l_idx, sqnr_db[l_idx]))
-        bounds[l_idx] = _layer_band_bounds(l_idx)
+        if variant == "v2":
+            down_qtype.append(_select_down_qtype_v2(l_idx))
+            bounds[l_idx] = _layer_band_bounds_v2(l_idx)
+            s_gap_val = s_gap_list[l_idx] if s_gap_list is not None else 0.0
+            if 5 <= l_idx <= 16:
+                raw_weight[l_idx] = 0.25 * s_gap_val + rel_l2[l_idx]
+            else:
+                raw_weight[l_idx] = rel_l2[l_idx]
+        else:
+            down_qtype.append(_select_down_qtype(l_idx, sqnr_db[l_idx]))
+            bounds[l_idx] = _layer_band_bounds(l_idx)
+            raw_weight[l_idx] = rel_l2[l_idx]
 
-    # Target routed bytes (also capped so total tensor bytes <= MAX_TOTAL_TENSOR_BYTES)
+    max_total_bytes = MAX_TOTAL_TENSOR_BYTES_V2 if variant == "v2" else MAX_TOTAL_TENSOR_BYTES
+
+    # Target routed bytes (also capped so total tensor bytes <= max_total_bytes)
     target_routed_bytes = int(round(target_routed_gib * (1024**3)))
-    cand_g = _candidate_g_bytes(config)
+    cand_g = _candidate_g_bytes(config, spare_path)
     if cand_g is not None and abs(target_routed_gib - 173.98) < 1e-6:
         # Match Candidate G's exact routed byte budget (173.9795 GiB)
         target_routed_bytes = cand_g["routed_bytes"]
 
-    # Water-filling k_l proportional to rel_l2 within [k_min, k_max]
-    # Note: bytes per expert pair is ~18.75 MiB (Q2_K) vs ~16.50 MiB (IQ2_XXS),
-    # so we binary-search scale `alpha` such that k_l = clamp(round(alpha * rel_l2_l), k_min, k_max)
-    # hits target_routed_bytes.
-    def eval_k(alpha: float) -> tuple[list[int], int]:
-        k_list = [0] * num_layers
+    if variant == "v2":
+        # Per-band normalized weight in [0.25, 1.0] so every band's k_l responds to its
+        # band-specific importance signal (S_gap + rel_l2 for L05..L16, rel_l2 elsewhere).
+        band_weights: dict[str, list[float]] = {}
         for l_idx in range(num_dense, num_layers):
-            lo, hi = bounds[l_idx]
-            if lo == hi:
-                k_list[l_idx] = lo
+            b_id = _layer_band_id_v2(l_idx)
+            band_weights.setdefault(b_id, []).append(raw_weight[l_idx])
+        norm_weight: dict[int, float] = {}
+        for l_idx in range(num_dense, num_layers):
+            b_id = _layer_band_id_v2(l_idx)
+            vals = band_weights[b_id]
+            w_min, w_max = min(vals), max(vals)
+            if w_max > w_min:
+                norm_weight[l_idx] = 0.25 + 0.75 * (raw_weight[l_idx] - w_min) / (w_max - w_min)
             else:
-                raw = alpha * rel_l2[l_idx]
-                k_list[l_idx] = max(lo, min(hi, int(round(raw))))
-        rec = _make_recipe_from_lists(config, k_list, up_qtype, down_qtype)
-        b = compute_recipe_bytes(config, rec)["routed_bytes"]
-        return k_list, b
+                norm_weight[l_idx] = 1.0
 
-    lo_a, hi_a = 0.0, 200000.0
-    for _ in range(60):
-        mid_a = 0.5 * (lo_a + hi_a)
-        _, b_mid = eval_k(mid_a)
-        if b_mid < target_routed_bytes:
-            lo_a = mid_a
-        else:
-            hi_a = mid_a
+        def eval_k(alpha: float) -> tuple[list[int], int]:
+            k_list = [0] * num_layers
+            for l_idx in range(num_dense, num_layers):
+                lo, hi = bounds[l_idx]
+                if lo == hi:
+                    k_list[l_idx] = lo
+                else:
+                    raw = lo + alpha * (hi - lo) * norm_weight[l_idx]
+                    k_list[l_idx] = max(lo, min(hi, int(round(raw))))
+            rec = _make_recipe_from_lists(config, k_list, up_qtype, down_qtype)
+            b = compute_recipe_bytes(config, rec)["routed_bytes"]
+            return k_list, b
 
-    k_list, cur_routed = eval_k(0.5 * (lo_a + hi_a))
+        lo_a, hi_a = 0.0, 4.0
+        for _ in range(60):
+            mid_a = 0.5 * (lo_a + hi_a)
+            _, b_mid = eval_k(mid_a)
+            if b_mid < target_routed_bytes:
+                lo_a = mid_a
+            else:
+                hi_a = mid_a
+
+        k_list, cur_routed = eval_k(0.5 * (lo_a + hi_a))
+    else:
+        # Water-filling k_l proportional to rel_l2 within [k_min, k_max]
+        # Note: bytes per expert pair is ~18.75 MiB (Q2_K) vs ~16.50 MiB (IQ2_XXS),
+        # so we binary-search scale `alpha` such that k_l = clamp(round(alpha * rel_l2_l), k_min, k_max)
+        # hits target_routed_bytes.
+        def eval_k(alpha: float) -> tuple[list[int], int]:
+            k_list = [0] * num_layers
+            for l_idx in range(num_dense, num_layers):
+                lo, hi = bounds[l_idx]
+                if lo == hi:
+                    k_list[l_idx] = lo
+                else:
+                    raw = alpha * rel_l2[l_idx]
+                    k_list[l_idx] = max(lo, min(hi, int(round(raw))))
+            rec = _make_recipe_from_lists(config, k_list, up_qtype, down_qtype)
+            b = compute_recipe_bytes(config, rec)["routed_bytes"]
+            return k_list, b
+
+        lo_a, hi_a = 0.0, 200000.0
+        for _ in range(60):
+            mid_a = 0.5 * (lo_a + hi_a)
+            _, b_mid = eval_k(mid_a)
+            if b_mid < target_routed_bytes:
+                lo_a = mid_a
+            else:
+                hi_a = mid_a
+
+        k_list, cur_routed = eval_k(0.5 * (lo_a + hi_a))
 
     # Exact byte adjustment loop via build_layout()
     # Adjust 1 expert at a time on unlocked layers prioritizing highest/lowest error-per-byte.
@@ -224,19 +340,18 @@ def build_candidate_h_recipe(
         cur_bytes = compute_recipe_bytes(config, rec)
         cur_routed = cur_bytes["routed_bytes"]
         cur_total = cur_bytes["total_tensor_bytes"]
-        if cur_routed <= target_routed_bytes and cur_total <= MAX_TOTAL_TENSOR_BYTES:
+        if cur_routed <= target_routed_bytes and cur_total <= max_total_bytes:
             # Try adding 1 expert if we have room for at least one more expert
-            gap = target_routed_bytes - cur_routed
             candidates_add = [
                 l for l in unlocked if k_list[l] < bounds[l][1]
             ]
-            # Sort by highest rel_l2 / current_k (most under-provisioned sensitive layer)
-            candidates_add.sort(key=lambda l: rel_l2[l] / max(1, k_list[l]), reverse=True)
+            # Sort by highest raw_weight / current_k (most under-provisioned sensitive layer)
+            candidates_add.sort(key=lambda l: raw_weight[l] / max(1, k_list[l]), reverse=True)
             added = False
             for l in candidates_add:
                 k_list[l] += 1
                 new_b = compute_recipe_bytes(config, _make_recipe_from_lists(config, k_list, up_qtype, down_qtype))
-                if new_b["routed_bytes"] <= target_routed_bytes and new_b["total_tensor_bytes"] <= MAX_TOTAL_TENSOR_BYTES:
+                if new_b["routed_bytes"] <= target_routed_bytes and new_b["total_tensor_bytes"] <= max_total_bytes:
                     added = True
                     break
                 k_list[l] -= 1
@@ -247,14 +362,14 @@ def build_candidate_h_recipe(
             candidates_sub = [l for l in unlocked if k_list[l] > bounds[l][0]]
             if not candidates_sub:
                 break
-            candidates_sub.sort(key=lambda l: rel_l2[l] / max(1, k_list[l]))
+            candidates_sub.sort(key=lambda l: raw_weight[l] / max(1, k_list[l]))
             k_list[candidates_sub[0]] -= 1
 
     final_recipe = _make_recipe_from_lists(config, k_list, up_qtype, down_qtype)
     final_recipe.validate(config)
     final_bytes = compute_recipe_bytes(config, final_recipe)
-    assert final_bytes["total_tensor_bytes"] <= MAX_TOTAL_TENSOR_BYTES, (
-        f"Exceeded max bytes: {final_bytes['total_tensor_bytes']} > {MAX_TOTAL_TENSOR_BYTES}"
+    assert final_bytes["total_tensor_bytes"] <= max_total_bytes, (
+        f"Exceeded max bytes: {final_bytes['total_tensor_bytes']} > {max_total_bytes}"
     )
 
     layer_summary = []
@@ -285,7 +400,8 @@ def build_candidate_h_recipe(
 
     total_b = final_bytes["total_tensor_bytes"]
     payload: dict[str, Any] = {
-        "name": "candidate_h",
+        "name": "candidate_h_v2" if variant == "v2" else "candidate_h",
+        "variant": variant,
         "k_per_layer": k_list,
         "up_qtype": up_qtype,
         "down_qtype": down_qtype,
@@ -810,6 +926,7 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser = argparse.ArgumentParser(description="Candidate H recipe generator and Blackwell ablation validator")
     parser.add_argument("--metrics-jsonl", type=Path, default=DEFAULT_METRICS_JSONL)
     parser.add_argument("--config", type=Path, default=DEFAULT_CONFIG_PATH)
+    parser.add_argument("--variant", choices=["v1", "v2"], default="v2", help="Candidate H recipe variant")
     parser.add_argument("--target-routed-gib", type=float, default=173.98)
     parser.add_argument("--write-recipe", type=Path, default=None, help="Write Candidate H recipe JSON to PATH")
     parser.add_argument("--validate-layers", type=str, default="10,20,28,45,60,63")
@@ -825,6 +942,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         metrics_jsonl_path=args.metrics_jsonl,
         target_routed_gib=args.target_routed_gib,
         config_path=args.config,
+        variant=args.variant,
     )
 
     if args.write_recipe is not None:
