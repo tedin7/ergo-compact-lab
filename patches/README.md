@@ -9,12 +9,14 @@
 - `0006-Ergo-CUDA-2-tier-exact-VRAM-slabs-GQA-shared-KV-attn.patch` (commit `da2f397`: 2-tier exact-size VRAM slabs, GQA 8:1 shared-KV Split-K Flash-Decoding, fused `ds4_gpu_ergo_mix_norm`, overlapped `ergo_shared` with non-blocking `ds4_gpu_ergo_read_async` + CPU routing)
 - `0007-Ergo-CUDA-O-1-LRU-batched-b-1-ERGO_ROUTE-8x-float4-G.patch` (commit `0432098`: O(1) doubly-linked LRU per tier, batched `b=1` `ds4_gpu_ergo_route_batch_b1`, `float4` KV tile loads + 1-warp/head `kernel_ergo_prep_b1_fast`, configurable `ergo_host_pin_reserve`)
 - `0008-Ergo-CUDA-sub-expert-parallel-H2D-striping-12-.patch` (commit `6dfa820`: sub-expert 4-way parallel H2D striping across 12 reader workers `ERGO_IO_WORKERS=12`)
+- `0009-ergo-cuda-OPT9-SLRU-cache-expert-weighted-Tier1-16-w.patch` (commit `10351b9`: OPT9 SLRU cache, expert-weighted Tier1, 16-worker adaptive striping, `MULTI_B1` `2.00–2.31x`, `SUM_MIX_NORM_B1`)
+- `0010-ergo-cuda-OPT10-L2-pinned-host-RAM-expert-cache-zero.patch` (commit `61743ca`: OPT10.1 L2 pinned host-RAM expert cache, zero-CPU-wait PCIe Gen5 DMA, prefill L2 + startup preload)
 - `exp-ergo-compact-support.diff` (combined diff from `7d40ef8` through `06bb5f1`)
 
 ## Git Lineage (`/tmp/ds4-runtime`)
 - **Branch:** `exp/ergo-compact-support` (isolated from `feat/ergo-dspark`; zero pushes to `antirez/ds4`)
 - **Base commit:** `7d40ef8` (`origin/ergo`)
-- **Head commit:** `6dfa820` (`7b98e6c` Patch 0001 + `06bb5f1` Patch 0002 + `05d70b0` Patch 0003 + `b423b56` Patch 0004 + `b15a6ef` Patch 0005 + `da2f397` Patch 0006 + `0432098` Patch 0007 + `6dfa820` Patch 0008)
+- **Head commit:** `61743ca` (`7b98e6c` Patch 0001 + `06bb5f1` Patch 0002 + `05d70b0` Patch 0003 + `b423b56` Patch 0004 + `b15a6ef` Patch 0005 + `da2f397` Patch 0006 + `0432098` Patch 0007 + `6dfa820` Patch 0008 + `10351b9` Patch 0009 + `61743ca` Patch 0010)
 - **Patch 0001 diff stat:** `10 files changed, 1504 insertions(+), 167 deletions(-)`
 
 ## Touched Files & Scope
@@ -54,6 +56,10 @@
   4. Configurable host page-cache reserve `ergo_host_pin_reserve` (`DS4_ERGO_PIN_RESERVE_GB`).
 - **Patch `0008` (`6dfa820` — 100%-lossless sub-expert 4-way parallel H2D striping):**
   1. Sub-expert 4-way parallel H2D striping across 12 reader workers (`ERGO_IO_WORKERS=12`): dynamically splits each miss's `up` & `down` into 4096-byte aligned half-slices when `missing <= 3` (4 sub-jobs/miss) or 2 slices when `missing <= 6`, addressing the measured single-thread `pread` bottleneck (`15.44 GB/s` / `1.121 ms/pair` -> `42.82 GB/s` / `0.404 ms/pair` at 4 threads = `2.77x` faster miss latency).
+- **Patch `0009` (`10351b9` — `OPT9`: 100%-lossless SLRU cache, expert-weighted Tier1, 16-worker adaptive striping, `MULTI_B1`, `SUM_MIX_NORM_B1`):**
+  1. Segmented LRU (SLRU) expert cache + expert-weighted Tier1 VRAM pinning, 16-worker adaptive H2D striping, fused `SUM_MIX_NORM_B1`, and multi-expert `b=1` (`MULTI_B1`) projection kernels.
+- **Patch `0010` (`61743ca` — `OPT10.1`: 100%-lossless L2 pinned host-RAM expert cache, zero-CPU-wait PCIe Gen5 DMA, prefill L2 + startup preload):**
+  1. L2 pinned host-RAM expert cache (`DS4_ERGO_HOST_CACHE_GB=160`, `DS4_ERGO_PIN_RESERVE_GB=28` -> `154.00 GiB` / `9,110` slots 100% preloaded via `DS4_ERGO_HOST_PRELOAD=1`), zero-CPU-wait PCIe Gen5 DMA (`56.62 GB/s` H2D, `DS4_ERGO_NO_PREFETCH=1`), and prefill L2 + startup preload.
 
 ## Verification Summary (Patch 0001 — Colab `NVIDIA A100-SXM4-40GB`, `sm_80`, CUDA 13.0)
 - **Compilation:** 0 errors, 0 new warnings (`ds4`, `ds4_cpu.o`, `libds4quants.so`, `test_ergo_gpu`, `test_ergo_session`, `test_ergo_cli`, `test_ergo_compact`).
@@ -103,3 +109,12 @@
   - Live G4 warm-RAM `OPT8` on **Candidate H-v2** (`207,502,737,408` bytes / `193.252 GiB`, `qa/opt8_warm_clean_bench.json`):
     - Clean warm-RAM: **`13.51–14.21 tok/s`** decode (`opt8_warm_code_512`: `13.51 tok/s`, `0.78 MB` disk; `opt8_warm_code2_512`: `13.61 tok/s`, `0.47 MB` disk; `opt8_warm_niah_3.4k`: `14.21 tok/s`, `34.89 MB` disk, prefill `136.87 tok/s`).
     - Sustained QA telemetry: **`15.46 tok/s`** sustained avg decode, **`18.03 tok/s`** peak chunk, prefill **`149.70 tok/s`**.
+
+## Verification Summary (Patches `0009`–`0010` — `NVIDIA RTX PRO 6000 Blackwell`, `sm_120a`)
+- **Build & tests (`OPT9` + `OPT10.1`):** `make cpu` `0` warnings, `sm_120a` `0` warnings, `make test-ergo-gpu` **35/35 PASS**.
+- **Patch `0009` (`10351b9`, `OPT9` micro-bench):**
+  - `MULTI_B1`: `IQ2_XXS` **`2.00x`** (`13.79 -> 6.90 ms`), `Q2_K` **`2.31x`** (`20.85 -> 9.01 ms`), **`0.000e+00`** bit-exact parity.
+- **Patch `0010` (`61743ca`, `OPT10.1` live G4 on Candidate H-v2 `207,502,737,408` bytes, `qa/opt10_1_bench_results.json`):**
+  - **Config:** `4,295` VRAM slots (`71.98 GiB`) + `9,110` L2 pinned host-RAM slots (`154.00 GiB`, 100% preloaded), PCIe Gen5 x16 (`56.62 GB/s` H2D), `DS4_ERGO_NO_PREFETCH=1`.
+  - **Parity vs `OPT8`:** **`5/5` PASS**, **`5/5` exact char match (`5,730` total chars matched)** across `py_01_two_sum`, `math_04`, `math_14`, `json_01`, `niah_1024`.
+  - **Live throughput:** **`19.28–20.76 tok/s`** sustained decode (`opt10_code_512`: `19.28 tok/s`, `opt10_code2_512`: `19.64 tok/s` / `21.55 tok/s` peak chunk, `opt10_italian_400`: **`20.76 tok/s`** / **`22.08 tok/s` peak chunk**), **`19.86 tok/s`** @ `ctx=3525` (`opt10_niah_3.4k`, prefill `137.02 tok/s`), `0.00–0.03 GB` `rchar`.

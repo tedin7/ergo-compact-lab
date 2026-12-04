@@ -1,0 +1,31 @@
+{
+  "model": "/tmp/ergo-compact-h-v2.gguf",
+  "model_bytes": 207502737408,
+  "server": "/tmp/ds4-runtime-opt10/ds4-server",
+  "commit": "61743ca",
+  "config": {
+    "DS4_ERGO_PIN_RESERVE_GB": 28,
+    "DS4_ERGO_HOST_CACHE_GB": 160,
+    "DS4_ERGO_HOST_PRELOAD": 1,
+    "DS4_ERGO_NO_PREFETCH": 1,
+    "vram_slots": 4295,
+    "vram_gib": 71.98,
+    "l2_pinned_slots": 9110,
+    "l2_pinned_gib": 154.0,
+    "pcie_gen": "5.0 x16",
+    "pcie_h2d_gbps": 56.62
+  },
+  "parity_vs_opt8": {
+    "tasks": ["py_01_two_sum", "math_04", "math_14", "json_01", "niah_1024"],
+    "passed": "5/5",
+    "exact_char_match": "5/5",
+    "total_chars_matched": 5730
+  },
+  "runs": [
+    {"name": "warm_slru_256", "prompt_tokens": 63, "completion_tokens": 256, "ttft_s": 3.351, "prefill_tps": 18.8, "decode_s": 13.167, "decode_tps": 19.37, "rchar_gb": 0.0, "disk_mb": 108.97},
+    {"name": "opt10_code_512", "prompt_tokens": 74, "completion_tokens": 512, "ttft_s": 2.261, "prefill_tps": 32.73, "decode_s": 26.499, "decode_tps": 19.28, "rchar_gb": 0.01, "disk_mb": 18.98},
+    {"name": "opt10_niah_3.4k", "prompt_tokens": 3397, "completion_tokens": 128, "ttft_s": 24.793, "prefill_tps": 137.02, "decode_s": 6.396, "decode_tps": 19.86, "rchar_gb": 0.03, "disk_mb": 72.95},
+    {"name": "opt10_code2_512", "prompt_tokens": 69, "completion_tokens": 512, "ttft_s": 2.03, "prefill_tps": 33.99, "decode_s": 26.015, "decode_tps": 19.64, "peak_chunk_tps": 21.55, "rchar_gb": 0.01, "disk_mb": 2.1},
+    {"name": "opt10_italian_400", "prompt_tokens": 71, "completion_tokens": 400, "ttft_s": 2.188, "prefill_tps": 32.45, "decode_s": 19.223, "decode_tps": 20.76, "peak_chunk_tps": 22.08, "rchar_gb": 0.0, "disk_mb": 2.58}
+  ]
+}
