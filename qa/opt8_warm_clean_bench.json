@@ -1,0 +1,37 @@
+{
+  "runs": [
+    {
+      "name": "opt8_warm_code_512",
+      "prompt_tokens": 74,
+      "completion_tokens": 512,
+      "ttft_s": 2.623,
+      "prefill_tps": 28.21,
+      "decode_s": 37.819,
+      "decode_tps": 13.51,
+      "rchar_gb": 908.72,
+      "disk_mb": 0.78
+    },
+    {
+      "name": "opt8_warm_niah_3.4k",
+      "prompt_tokens": 3397,
+      "completion_tokens": 128,
+      "ttft_s": 24.82,
+      "prefill_tps": 136.87,
+      "decode_s": 8.935,
+      "decode_tps": 14.21,
+      "rchar_gb": 435.84,
+      "disk_mb": 34.89
+    },
+    {
+      "name": "opt8_warm_code2_512",
+      "prompt_tokens": 69,
+      "completion_tokens": 512,
+      "ttft_s": 2.517,
+      "prefill_tps": 27.41,
+      "decode_s": 37.54,
+      "decode_tps": 13.61,
+      "rchar_gb": 901.2,
+      "disk_mb": 0.47
+    }
+  ]
+}

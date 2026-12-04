@@ -1,0 +1,59 @@
+{
+  "passed": false,
+  "backend": "ds4-server",
+  "think_mode": "default",
+  "counts": {
+    "coding": "18/20",
+    "math": "15/15",
+    "think_closure": "15/15",
+    "json": "10/10",
+    "italian": "1/5",
+    "niah": "2/2",
+    "total": "46/52",
+    "collapses": 3
+  },
+  "scores": {
+    "coding": 0.9,
+    "math": 1.0,
+    "think_closure": 1.0,
+    "json": 1.0,
+    "italian": 0.2,
+    "niah": 1.0,
+    "overall": 0.8846153846153846
+  },
+  "collapses": [
+    {
+      "task_id": "py_05_coin_change",
+      "reasons": [
+        "nan_inf_marker:inf"
+      ]
+    },
+    {
+      "task_id": "py_12_matrix_rot",
+      "reasons": [
+        "8gram_loop:5x:n = len(mat) if..."
+      ]
+    },
+    {
+      "task_id": "c_03_gcd",
+      "reasons": [
+        "8gram_loop:6x:long long ua =..."
+      ]
+    }
+  ],
+  "baseline_diff": {
+    "coding_drop_pp": 4.999999999999993,
+    "math_drop_pp": -6.666666666666665,
+    "overall_drop_pp": 1.9230769230769273
+  },
+  "failures": [
+    "italian_gate: 1/5 (20.0%) < 80%",
+    "collapse_gate: 3 collapses detected"
+  ],
+  "usage": {
+    "prompt_tokens": 8412,
+    "completion_tokens": 29090,
+    "total_tokens": 37502
+  },
+  "elapsed_s": 2332.399
+}

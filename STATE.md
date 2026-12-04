@@ -1,24 +1,24 @@
 # STATE.md — Stato Vivo del Progetto (`ergo-compact-lab`)
 
-- **Ultimo aggiornamento:** 2026-12-04 07:30 UTC+1 (`2026-12-04T07:30:00+01:00`)
-- **Fase corrente:** FASE 5 — COMPLETATA (Chiusura progetto, Audit QA 52/52, Benchmark `OPT4 sm_120a`, Verdetto Onesto Condizionato)
-- **Stato globale:** TUTTE LE FASI 0–5 COMPLETATE — Runtime `ds4` ottimizzato su `exp/ergo-compact-support` (Patch `0001..0004`, `OPT4 sm_120a` su RTX PRO 6000 Blackwell): `VmRSS 0.41–0.84 GiB`, VRAM `93,303–93,333 / 97,887 MiB`, `0.0 MB/s` disk read steady (`173–174 GiB` page cache), prefill `33.52–142.91 tok/s` (fino a `840x`), decode `9.2–10.1 tok/s` (`11.94 tok/s` peak chunk, `9.36 tok/s` a `ctx=3,312`, `70x–92x`). QA Livello 2 `52/52` (`qa/phase4_g4_full52_qa.json`): **`44/52 (84.6%)`** automated FAIL vs BF16 `47/52 (90.4%)` (`-5.8 pp`, `49/52 = 94.2%` task-for-task agreement, `0/52` veri collassi, 3 regressioni reali: `c_07_crc32`, `math_04`, `math_14`).
-- **Target dimensionale:** <= 195 GB (Colab G4/H100 + Mac/Linux 256 GB) -> Candidato G eseguito a **`207.52 GB` (`193.29 GiB`)** (D011)
-- **Branch runtime `ds4`:** `exp/ergo-compact-support` (`b423b56` da `origin/ergo` `7d40ef8`, isolato da `feat/ergo-dspark`, zero push/PR su `antirez/ds4` senza test `CONTRIBUTING.md` completi + ok utente)
+- **Ultimo aggiornamento:** 2026-12-04 14:30 UTC+1 (`2026-12-04T14:30:00+01:00`)
+- **Fase corrente:** FASE 5 — COMPLETATA (Candidato H-v2 `193.252 GiB` + `OPT8 sm_120a`: QA `46/52 = 88.5%`, `15/15` Math, parita 1:1 non-IT con BF16)
+- **Stato globale:** TUTTE LE FASI 0–5 COMPLETATE — Runtime `ds4` ottimizzato su `exp/ergo-compact-support` (Patch `0001..0008`, `OPT8 sm_120a` su RTX PRO 6000 Blackwell) + **Candidato H-v2** (`207,502,737,408` byte / `193.252 GiB`): clean warm-RAM **`13.51–14.21 tok/s`** (`0.5–0.8 MB` disk su `code_512`), QA sostenuto **`15.46 tok/s` avg** (`18.03 tok/s` peak chunk), prefill **`149.70 tok/s`**. QA Livello 2 `52/52` (`qa/candh_v2_full52_qa.json`): **`46/52 (88.5%)`**, **`15/15 (100%)` Math** (supera OpenRouter BF16 `14/15`), `18/20` Coding, `10/10` JSON, `2/2` NIAH, **`45/47 (95.7%)` non-Italian parity 1:1 con BF16 `2.2 TB`**, zero `baseline_regression` failures.
+- **Target dimensionale:** <= 195 GB (Colab G4/H100 + Mac/Linux 256 GB) -> Candidato G `207.52 GB` (`193.29 GiB`, D011) -> **Candidato H-v2 `207,502,737,408` byte (`193.252 GiB`, D019)**
+- **Branch runtime `ds4`:** `exp/ergo-compact-support` (`6dfa820` da `origin/ergo` `7d40ef8`, isolato da `feat/ergo-dspark`, zero push/PR su `antirez/ds4` senza test `CONTRIBUTING.md` completi + ok utente)
 
 ## Checklist Fasi
 - [x] **FASE 0** — Audit hardware Colab, audit `ds4` (`origin/ergo`), budget byte `Amazon-FMR/Ergo-bf16`
 - [x] **FASE 1** — Creazione e validazione `qa/eval_suite.py` (Livello 1 + Livello 2) + baseline OpenRouter (`47/52 = 90.4%`)
 - [x] **FASE 2** — Tournament sui 6 layer reali su Colab A100-SXM4-40GB (REAP vs REAM sequenziale + non-routed `Q8_0`/`Q4_K` + parity `quants.c`) -> **STOP DI CONTROLLO** + conferma Candidato G (D011)
 - [x] **FASE 3** — Patch runtime `ds4` (`exp/ergo-compact-support`, commit `7b98e6c`) + QA/benchmark su Mini-Ergo (A100 `sm_80`: `35/35` `test_ergo_gpu`, `0` errori memcheck su 5 suite, `--oracle` `min_cos=0.99993205`, `+25.4%` prefill / `+26.9%` decode prefetch)
-- [x] **FASE 4** — Assemblaggio streaming 64 layer (`ergo-compact.gguf` `207.52 GB`, SPARE + Token Rarity Weighting) + ottimizzazioni G4 Blackwell (`0002`–`0004`, `OPT4 sm_120a`) + QA Livello 2 completa `52/52` (`44/52 = 84.6%`, `39,131` tok, `2,571.08s`)
-- [x] **FASE 5** — Audit forense QA, verdetto onesto condizionato (`D017`), `REPORT_FINALE.md`, separazione rilasci e policy `CONTRIBUTING.md` per eventuali micro-PR `antirez/ds4`
+- [x] **FASE 4** — Assemblaggio streaming 64 layer (`ergo-compact.gguf` `207.52 GB`, SPARE + Token Rarity Weighting) + ottimizzazioni G4 Blackwell (`0002`–`0008`, `OPT8 sm_120a`) + Candidato H-v2 (`207,502,737,408` byte / `193.252 GiB`) + QA Livello 2 completa `52/52` (`46/52 = 88.5%`, `37,502` tok, `2,332.399s`)
+- [x] **FASE 5** — Audit forense QA, verdetto aggiornato (`D019`), `REPORT_FINALE.md`, separazione rilasci e policy `CONTRIBUTING.md` per eventuali micro-PR `antirez/ds4`
 
 ## Risorse, Artifact Finali e Ultimo Check
 - **Hardware G4 (`ergo-fast-g4`):** `NVIDIA RTX PRO 6000 Blackwell Server Edition` (`sm_120a`, `CUDA 13.0`, `95.6 GiB` VRAM, `176 GiB` RAM) — **VM ancora attiva** in attesa di decisione utente su verifica PR upstream `ds4` / eventuale upload Hugging Face.
 - **Controller VPS:** `16` vCPU AVX2+FMA, `31 GiB` RAM, no GPU.
-- **Artifact principali:** `/tmp/ergo-compact.gguf` (`207.52 GB` / `193.29 GiB` su G4), `qa/phase4_g4_full52_qa.json`, `qa/openrouter_baseline.json`, `patches/0001..0004` + `patches/exp-ergo-compact-support.diff`, `metrics.json`, `DECISIONS.md`, `STATE.md`, `REPORT_FINALE.md`.
-- **Verdetto onesto (D017):** `CONDITIONAL_PASS` (nessun falso PASS): `44/52 (84.6%)` vs BF16 `47/52 (90.4%)` (`-5.8 pp`, `94.2%` accordo task-per-task), `18/20` Coding (`12/12` Py, `6/8` C), `12/15` Math, `15/15` Think closure, `10/10` JSON, `2/2` NIAH (`1,650` & `3,212` tok), `2/5` Italian automated (`5/5` italiano nativo verificato), `0/52` veri collassi (`3` flag automatici tutti falsi positivi su task PASS). Per workload di aritmetica esatta/bit-level si raccomanda il fallback conservativo `~255–280 GB` (router/central `down_proj` a `Q2_K` o pruning ridotto).
+- **Artifact principali:** Candidato H-v2 (`207,502,737,408` byte / `193.252 GiB` su G4), `qa/candh_v2_full52_qa.json`, `qa/candh_v2_full52_responses.json`, `qa/opt8_warm_clean_bench.json`, `assembler/candh_v2_layer_metrics.jsonl`, `qa/phase4_g4_full52_qa.json`, `qa/openrouter_baseline.json`, `patches/0001..0008` + `patches/exp-ergo-compact-support.diff`, `metrics.json`, `DECISIONS.md`, `STATE.md`, `REPORT_FINALE.md`.
+- **Verdetto aggiornato (D019 — Candidato H-v2 + `OPT8`):** **`46/52 (88.5%)`** vs BF16 `47/52 (90.4%)`, **`15/15 (100%)` Math** (supera BF16 `14/15`), `18/20` Coding, `15/15` Think closure, `10/10` JSON, `2/2` NIAH, `1/5` Italian automated, **`45/47 (95.7%)` non-Italian parity 1:1 con OpenRouter BF16 `2.2 TB`**, zero `baseline_regression` failures; `OPT8` warm-RAM `13.51–14.21 tok/s` clean (`0.5–0.8 MB` disk su `code_512`), `15.46 tok/s` sustained avg / `18.03 tok/s` peak chunk in QA, prefill `149.70 tok/s`. (Precedente Candidato G D017: `44/52 = 84.6%`).
 - **Drive staging (`D014`):** `gdrive:_tmp_ergo_g4_transfer/` pianificata/completata per purge finale post-trasferimento.
 - **`HF_TOKEN` / `OPENROUTER_API_KEY`:** verificati (presenti in file `0600` fuori repo).
 

@@ -99,4 +99,7 @@
   - Parity & micro-bench: `ROUTE_BATCH` `0.000e+00` BIT-EXACT (`2.065 -> 0.258 ms/tok`, `8.00x`), `GQA float4 ERGO_ATTN` `ctx=128`: `1.70 ms`, `ctx=1024`: `2.46 ms` (`57.8x`), `ctx=3072`: `5.24 ms` (**`104.3x`** vs upstream `546.2 ms`), `ERGO_PREP_B1`: `0.132 ms/tok`.
   - Live G4 end-to-end `OPT7`: prefill **`148.10 tok/s`** (`2,048` chunk, `+10.9%` vs `OPT4`, **`871x`** vs baseline), `ctx=3,496` decode **`9.61 tok/s`** (`10.00 tok/s` chunk).
 - **Patch `0008` (`6dfa820`):**
-  - Build: `make cpu` `0` warnings, `sm_120a` `0` warnings; live warm-cache end-to-end `OPT8` benchmark queued on Candidate H (`0` disk I/O).
+  - Build: `make cpu` `0` warnings, `sm_120a` `0` warnings.
+  - Live G4 warm-RAM `OPT8` on **Candidate H-v2** (`207,502,737,408` bytes / `193.252 GiB`, `qa/opt8_warm_clean_bench.json`):
+    - Clean warm-RAM: **`13.51–14.21 tok/s`** decode (`opt8_warm_code_512`: `13.51 tok/s`, `0.78 MB` disk; `opt8_warm_code2_512`: `13.61 tok/s`, `0.47 MB` disk; `opt8_warm_niah_3.4k`: `14.21 tok/s`, `34.89 MB` disk, prefill `136.87 tok/s`).
+    - Sustained QA telemetry: **`15.46 tok/s`** sustained avg decode, **`18.03 tok/s`** peak chunk, prefill **`149.70 tok/s`**.
