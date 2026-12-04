@@ -11,12 +11,13 @@
 - `0008-Ergo-CUDA-sub-expert-parallel-H2D-striping-12-.patch` (commit `6dfa820`: sub-expert 4-way parallel H2D striping across 12 reader workers `ERGO_IO_WORKERS=12`)
 - `0009-ergo-cuda-OPT9-SLRU-cache-expert-weighted-Tier1-16-w.patch` (commit `10351b9`: OPT9 SLRU cache, expert-weighted Tier1, 16-worker adaptive striping, `MULTI_B1` `2.00–2.31x`, `SUM_MIX_NORM_B1`)
 - `0010-ergo-cuda-OPT10-L2-pinned-host-RAM-expert-cache-zero.patch` (commit `61743ca`: OPT10.1 L2 pinned host-RAM expert cache, zero-CPU-wait PCIe Gen5 DMA, prefill L2 + startup preload)
+- `0011-ergo-cuda-OPT11-residual-lookahead-L-1-router-specul.patch` (commit `2a0a545`: OPT11 residual-lookahead L+1 router speculation with non-polluting scratch DMA and D2D promotion, `spec_k=6, max_dma=2` default)
 - `exp-ergo-compact-support.diff` (combined diff from `7d40ef8` through `06bb5f1`)
 
 ## Git Lineage (`/tmp/ds4-runtime`)
 - **Branch:** `exp/ergo-compact-support` (isolated from `feat/ergo-dspark`; zero pushes to `antirez/ds4`)
 - **Base commit:** `7d40ef8` (`origin/ergo`)
-- **Head commit:** `61743ca` (`7b98e6c` Patch 0001 + `06bb5f1` Patch 0002 + `05d70b0` Patch 0003 + `b423b56` Patch 0004 + `b15a6ef` Patch 0005 + `da2f397` Patch 0006 + `0432098` Patch 0007 + `6dfa820` Patch 0008 + `10351b9` Patch 0009 + `61743ca` Patch 0010)
+- **Head commit:** `2a0a545` (`7b98e6c` Patch 0001 + `06bb5f1` Patch 0002 + `05d70b0` Patch 0003 + `b423b56` Patch 0004 + `b15a6ef` Patch 0005 + `da2f397` Patch 0006 + `0432098` Patch 0007 + `6dfa820` Patch 0008 + `10351b9` Patch 0009 + `61743ca` Patch 0010 + `2a0a545` Patch 0011)
 - **Patch 0001 diff stat:** `10 files changed, 1504 insertions(+), 167 deletions(-)`
 
 ## Touched Files & Scope
@@ -60,6 +61,8 @@
   1. Segmented LRU (SLRU) expert cache + expert-weighted Tier1 VRAM pinning, 16-worker adaptive H2D striping, fused `SUM_MIX_NORM_B1`, and multi-expert `b=1` (`MULTI_B1`) projection kernels.
 - **Patch `0010` (`61743ca` — `OPT10.1`: 100%-lossless L2 pinned host-RAM expert cache, zero-CPU-wait PCIe Gen5 DMA, prefill L2 + startup preload):**
   1. L2 pinned host-RAM expert cache (`DS4_ERGO_HOST_CACHE_GB=160`, `DS4_ERGO_PIN_RESERVE_GB=28` -> `154.00 GiB` / `9,110` slots 100% preloaded via `DS4_ERGO_HOST_PRELOAD=1`), zero-CPU-wait PCIe Gen5 DMA (`56.62 GB/s` H2D, `DS4_ERGO_NO_PREFETCH=1`), and prefill L2 + startup preload.
+- **Patch `0011` (`2a0a545` — `OPT11`: 100%-lossless residual-lookahead `L+1` router speculation with non-polluting scratch DMA and D2D promotion):**
+  1. Residual-lookahead `L+1` router speculation (`ds4_ergo_gpu.h`, `ds4_ergo_gpu_impl.h`, `ds4_ergo_graph.inc`; `411 insertions(+), 42 deletions(-)`), using non-polluting scratch DMA and D2D promotion (`spec_k=6, max_dma=2` default).
 
 ## Verification Summary (Patch 0001 — Colab `NVIDIA A100-SXM4-40GB`, `sm_80`, CUDA 13.0)
 - **Compilation:** 0 errors, 0 new warnings (`ds4`, `ds4_cpu.o`, `libds4quants.so`, `test_ergo_gpu`, `test_ergo_session`, `test_ergo_cli`, `test_ergo_compact`).
@@ -118,3 +121,15 @@
   - **Config:** `4,295` VRAM slots (`71.98 GiB`) + `9,110` L2 pinned host-RAM slots (`154.00 GiB`, 100% preloaded), PCIe Gen5 x16 (`56.62 GB/s` H2D), `DS4_ERGO_NO_PREFETCH=1`.
   - **Parity vs `OPT8`:** **`5/5` PASS**, **`5/5` exact char match (`5,730` total chars matched)** across `py_01_two_sum`, `math_04`, `math_14`, `json_01`, `niah_1024`.
   - **Live throughput:** **`19.28–20.76 tok/s`** sustained decode (`opt10_code_512`: `19.28 tok/s`, `opt10_code2_512`: `19.64 tok/s` / `21.55 tok/s` peak chunk, `opt10_italian_400`: **`20.76 tok/s`** / **`22.08 tok/s` peak chunk**), **`19.86 tok/s`** @ `ctx=3525` (`opt10_niah_3.4k`, prefill `137.02 tok/s`), `0.00–0.03 GB` `rchar`.
+
+## Verification Summary (Patch `0011` — `OPT11` Apples-to-Apples Live Sweep on `ergo-fast-g4`, `NVIDIA RTX PRO 6000 Blackwell sm_120a`)
+- **Config (`qa/opt11_sweep_results.json`):** Candidate H-v2 (`207.50 GB`), `1x RTX PRO 6000 Blackwell 96 GiB`, `4,268` VRAM slots + `9,110` L2 pinned slots (`154 GiB`), `0.00 GiB` disk I/O.
+- **Apples-to-apples sweep:**
+  - `G_slru_base` (`OPT10.1`, `spec=0`): `code_512=18.99`, `it_400=19.94`, `code2_512=18.85`, **`avg=19.26 tok/s`**.
+  - `H_slru_spec1_k5` (`spec_k=5, max_dma=1`): `code_512=20.08`, `it_400=20.95`, `code2_512=20.10`, **`avg=20.38 tok/s`** (`+5.8%`, exact char parity `3/3`, `L+1` spec precision `71.9%` = `34,397/47,850`).
+  - `I_slru_spec2_k6` (`spec_k=6, max_dma=2`, default in Patch `0011`): `code_512=20.16`, `it_400=20.94`, `code2_512=20.09`, **`avg=20.40 tok/s`** (`+5.9%`, peak chunk **`21.77 tok/s`**, exact char parity `3/3`, `L+1` spec precision `64.9%` = `53,135/81,909`).
+  - `K_slru_spec2_k8` (`spec_k=8, max_dma=2`): `avg=20.20 tok/s`, parity `3/3`.
+  - `J_slru_spec3_k7` (`spec_k=7, max_dma=3`): `avg=19.70 tok/s`, parity `3/3`.
+  - `L_slru_spec4_k8` (`spec_k=8, max_dma=4`): `avg=18.82 tok/s` (HOL blocking), parity `3/3`.
+- **Rejected experiments (dropped cleanly before committing Patch `0011`):** `LFU-bypass` (`-5.2%` to `-6.9%` vs pure SLRU) and `N-gram b=4` (`14.7 tok/s`, lost exact parity).
+- **Physics analysis:** At `20.4–20.95 tok/s` (`~48 ms/tok`), decode spends `~20 ms` in GPU compute + `~28 ms` in PCIe Gen5 x16 DMA at `56.6 GB/s` (`90%` of the Gen5 x16 physical ceiling).

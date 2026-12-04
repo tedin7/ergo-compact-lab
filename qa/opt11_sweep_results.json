@@ -1,0 +1,108 @@
+{
+  "model": "/tmp/ergo-compact-h-v2.gguf",
+  "model_bytes": 207502737408,
+  "model_gb": 207.50,
+  "host": "ergo-fast-g4",
+  "gpu": "1x NVIDIA RTX PRO 6000 Blackwell 96 GiB (sm_120a)",
+  "commit": "2a0a545",
+  "patch": "0011-ergo-cuda-OPT11-residual-lookahead-L-1-router-specul.patch",
+  "config": {
+    "vram_slots": 4268,
+    "l2_pinned_slots": 9110,
+    "l2_pinned_gib": 154.0,
+    "disk_io_gib": 0.0,
+    "pcie_gen": "5.0 x16",
+    "pcie_h2d_gbps": 56.6
+  },
+  "sweep": [
+    {
+      "name": "G_slru_base",
+      "label": "OPT10.1 (spec=0)",
+      "spec_k": 0,
+      "max_dma": 0,
+      "code_512_tps": 18.99,
+      "it_400_tps": 19.94,
+      "code2_512_tps": 18.85,
+      "avg_tps": 19.26,
+      "delta_pct": 0.0
+    },
+    {
+      "name": "H_slru_spec1_k5",
+      "label": "OPT11 (spec_k=5, max_dma=1)",
+      "spec_k": 5,
+      "max_dma": 1,
+      "code_512_tps": 20.08,
+      "it_400_tps": 20.95,
+      "code2_512_tps": 20.10,
+      "avg_tps": 20.38,
+      "delta_pct": 5.8,
+      "exact_char_parity": "3/3",
+      "l1_spec_precision_pct": 71.9,
+      "l1_spec_hits": 34397,
+      "l1_spec_total": 47850
+    },
+    {
+      "name": "I_slru_spec2_k6",
+      "label": "OPT11 default (spec_k=6, max_dma=2)",
+      "default_in_patch_0011": true,
+      "spec_k": 6,
+      "max_dma": 2,
+      "code_512_tps": 20.16,
+      "it_400_tps": 20.94,
+      "code2_512_tps": 20.09,
+      "avg_tps": 20.40,
+      "peak_chunk_tps": 21.77,
+      "delta_pct": 5.9,
+      "exact_char_parity": "3/3",
+      "l1_spec_precision_pct": 64.9,
+      "l1_spec_hits": 53135,
+      "l1_spec_total": 81909
+    },
+    {
+      "name": "K_slru_spec2_k8",
+      "label": "OPT11 (spec_k=8, max_dma=2)",
+      "spec_k": 8,
+      "max_dma": 2,
+      "avg_tps": 20.20,
+      "exact_char_parity": "3/3"
+    },
+    {
+      "name": "J_slru_spec3_k7",
+      "label": "OPT11 (spec_k=7, max_dma=3)",
+      "spec_k": 7,
+      "max_dma": 3,
+      "avg_tps": 19.70,
+      "exact_char_parity": "3/3"
+    },
+    {
+      "name": "L_slru_spec4_k8",
+      "label": "OPT11 (spec_k=8, max_dma=4)",
+      "spec_k": 8,
+      "max_dma": 4,
+      "avg_tps": 18.82,
+      "note": "HOL blocking",
+      "exact_char_parity": "3/3"
+    }
+  ],
+  "rejected_experiments": [
+    {
+      "name": "LFU-bypass",
+      "result": "-5.2% to -6.9% vs pure SLRU",
+      "status": "dropped before committing Patch 0011"
+    },
+    {
+      "name": "N-gram b=4",
+      "result_tps": 14.7,
+      "parity": "lost exact parity",
+      "status": "dropped before committing Patch 0011"
+    }
+  ],
+  "physics_analysis": {
+    "throughput_range_tps": "20.4-20.95",
+    "ms_per_tok": 48.0,
+    "gpu_compute_ms": 20.0,
+    "pcie_dma_ms": 28.0,
+    "pcie_h2d_gbps": 56.6,
+    "pcie_gen5_x16_ceiling_utilization_pct": 90.0
+  }
+}

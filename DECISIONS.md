@@ -161,3 +161,18 @@ Ogni decisione presa (o strategia scartata) viene registrata qui in poche righe 
   - **Parita esatta vs `OPT8`:** **`5/5` PASS**, **`5/5` exact char match (`5,730` caratteri totali identici)** su `py_01_two_sum`, `math_04`, `math_14`, `json_01`, `niah_1024`.
   - **Throughput live:** **`19.28–20.76 tok/s`** decode sostenuto (`opt10_italian_400`: **`20.76 tok/s`** avg / **`22.08 tok/s`** peak chunk; `opt10_code2_512`: `19.64 tok/s` / `21.55 tok/s` peak; `opt10_code_512`: `19.28 tok/s`; `warm_slru_256`: `19.37 tok/s`), **`19.86 tok/s`** @ `ctx=3525` (`opt10_niah_3.4k`, prefill `137.02 tok/s`).
 - **Motivo:** Eliminare il collo di bottiglia dei miss da page-cache OS non pinned portando l'intero working set degli esperti (`71.98 GiB` VRAM + `154.00 GiB` L2 pinned RAM) su DMA Gen5 zero-CPU-wait, superando i `20.76 tok/s` sostenuti (`22.08 tok/s` peak) a parita caratteri 1:1 con `OPT8` e garantendo al contempo backup Drive verificato `32/32` chunk di Candidato H-v2.
+
+
+### [2026-12-04] D021 — Patch `0011` (`2a0a545`, `OPT11`): speculazione router `L+1` residual-lookahead con scratch DMA non inquinante (`20.40 tok/s` avg / `20.95 tok/s` IT / `21.77 tok/s` peak, parita `3/3`)
+- **Decisione:** Applicare in locale su `exp/ergo-compact-support` la Patch **`0011`** (`patches/0011-ergo-cuda-OPT11-residual-lookahead-L-1-router-specul.patch`, commit `2a0a545` su `ds4_ergo_gpu.h`, `ds4_ergo_gpu_impl.h`, `ds4_ergo_graph.inc`), con default `spec_k=6, max_dma=2` (`I_slru_spec2_k6`), e registrare lo sweep apples-to-apples su `ergo-fast-g4` in `qa/opt11_sweep_results.json`.
+- **Sweep live apples-to-apples (`ergo-fast-g4`, Candidato H-v2 `207.50 GB`, 1x `RTX PRO 6000 Blackwell 96 GiB`, `4,268` slot VRAM + `9,110` slot L2 pinned = `154 GiB`, `0.00 GiB` disk I/O):**
+  - `G_slru_base` (`OPT10.1`, `spec=0`): `code_512=18.99`, `it_400=19.94`, `code2_512=18.85`, **`avg=19.26 tok/s`**.
+  - `H_slru_spec1_k5` (`spec_k=5, max_dma=1`): `code_512=20.08`, **`it_400=20.95`**, `code2_512=20.10`, **`avg=20.38 tok/s`** (`+5.8%`, exact char parity `3/3`, `L+1` spec precision `71.9%` = `34,397/47,850`).
+  - `I_slru_spec2_k6` (`spec_k=6, max_dma=2`, default Patch `0011`): `code_512=20.16`, `it_400=20.94`, `code2_512=20.09`, **`avg=20.40 tok/s`** (`+5.9%`, peak chunk **`21.77 tok/s`**, exact char parity `3/3`, `L+1` spec precision `64.9%` = `53,135/81,909`).
+  - `K_slru_spec2_k8` (`spec_k=8, max_dma=2`): `avg=20.20 tok/s`, parity `3/3`.
+  - `J_slru_spec3_k7` (`spec_k=7, max_dma=3`): `avg=19.70 tok/s`, parity `3/3`.
+  - `L_slru_spec4_k8` (`spec_k=8, max_dma=4`): `avg=18.82 tok/s` (HOL blocking), parity `3/3`.
+- **Esperimenti scartati (rimossi prima del commit `2a0a545`):**
+  - `LFU-bypass`: `-5.2%` .. `-6.9%` rispetto a pure SLRU.
+  - `N-gram b=4`: `14.7 tok/s`, perdita della parita esatta.
+- **Analisi fisica onesta:** A `20.4–20.95 tok/s` (`~48 ms/tok`), il decode impiega `~20 ms` di GPU compute + `~28 ms` di PCIe Gen5 x16 DMA a `56.6 GB/s`, pari al **`90%`** del tetto fisico PCIe Gen5 x16.
