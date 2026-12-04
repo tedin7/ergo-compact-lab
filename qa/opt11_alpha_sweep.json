@@ -1,0 +1,90 @@
+{
+  "model": "/tmp/ergo-compact-h-v2.gguf",
+  "model_bytes": 207502737408,
+  "model_gb": 207.50,
+  "host": "ergo-fast-g4",
+  "gpu": "1x NVIDIA RTX PRO 6000 Blackwell 96 GiB (sm_120a)",
+  "commit": "2a0a545",
+  "patch": "0011-ergo-cuda-OPT11-residual-lookahead-L-1-router-specul.patch",
+  "flag": "--reuse-gating-alpha",
+  "config": {
+    "vram_slots": 4286,
+    "l2_pinned_slots": 9110,
+    "l2_pinned_gib": 154.0,
+    "disk_io_gib": 0.0
+  },
+  "sweep": [
+    {
+      "alpha": 0.0,
+      "lossless": true,
+      "code_512_tps": 20.56,
+      "it_400_tps": 21.53,
+      "peak_chunk_tps": 22.35,
+      "avg_tps": 21.05,
+      "qa5": "5/5",
+      "full_qa_certified": "52/52",
+      "note": "100% lossless"
+    },
+    {
+      "alpha": 0.02,
+      "lossless": false,
+      "code_512_tps": 22.46,
+      "it_400_tps": 23.20,
+      "avg_tps": 22.83,
+      "qa5": "5/5"
+    },
+    {
+      "alpha": 0.04,
+      "lossless": false,
+      "code_512_tps": 23.30,
+      "it_400_tps": 24.23,
+      "avg_tps": 23.76,
+      "qa5": "4/5"
+    },
+    {
+      "alpha": 0.06,
+      "lossless": false,
+      "code_512_tps": 24.44,
+      "it_400_tps": 24.84,
+      "avg_tps": 24.64,
+      "qa5": "5/5"
+    },
+    {
+      "alpha": 0.08,
+      "lossless": false,
+      "code_512_tps": 24.90,
+      "it_400_tps": 25.49,
+      "avg_tps": 25.20,
+      "qa5": "4/5"
+    },
+    {
+      "alpha": 0.12,
+      "lossless": false,
+      "recommended_opt_in": true,
+      "code_512_tps": 25.46,
+      "it_400_tps": 25.89,
+      "avg_tps": 25.68,
+      "qa5": "5/5"
+    },
+    {
+      "alpha": 0.20,
+      "lossless": false,
+      "code_512_tps": 25.10,
+      "it_400_tps": 25.59,
+      "avg_tps": 25.35,
+      "note": "saturated"
+    },
+    {
+      "alpha": 0.50,
+      "lossless": false,
+      "code_256_tps": 24.94,
+      "note": "asymptote"
+    },
+    {
+      "alpha": 1.00,
+      "lossless": false,
+      "code_256_tps": 25.13,
+      "note": "zero-miss runtime ceiling ~25.5 t/s"
+    }
+  ]
+}

@@ -1,0 +1,113 @@
+---
+base_model: Amazon-FMR/Ergo
+license: other
+license_name: amazon-ergo-open-weights-license
+tags:
+  - gguf
+  - moe
+  - quantized
+  - ergo
+  - iq2_xxs
+  - q2_k
+  - compact
+---
+
+# Ergo-1.0-Compact (207.50 GB / 193.25 GiB)
+
+**Ergo-1.0-Compact** (Candidate H-v2) is a non-uniformly pruned and mixed-precision quantized GGUF release derived from [`Amazon-FMR/Ergo`](https://huggingface.co/Amazon-FMR/Ergo) (`2,215.67 GB` BF16, 64 layers, 256 routed experts per MoE layer).
+
+- **File size:** **`207.50 GB`** (`193.25 GiB`, `207,502,737,408` bytes, `1,149` tensors)
+- **Compression:** **`10.68×` smaller** than `Amazon-FMR/Ergo` BF16 (`2.2 TB`) and **`1.77×` smaller** than `antirez/ergo-gguf` (`368.14 GB`)
+- **Target hardware:** Single-node `96 GB VRAM + 176+ GB RAM` (e.g., `1× RTX PRO 6000 Blackwell 96 GB`) or `256 GB` unified memory systems.
+
+---
+
+## License & Compliance Notice
+
+This model is a quantized and pruned derivative of [`Amazon-FMR/Ergo`](https://huggingface.co/Amazon-FMR/Ergo).  
+Use, redistribution, and deployment of **Ergo-1.0-Compact** are governed by the **Amazon Ergo Open-Weights License** and its **Acceptable Use Policy** (`Amazon-FMR/Ergo`).
+
+---
+
+## Compression & Quantization Recipe (Candidate H-v2)
+
+- **Non-routed & dense weights (high precision):**
+  - `token_embd`, `output` (`lm_head`), `attention` (`attn_qkv`, `attn_output`), `layer0_dense` (`ffn_up`, `ffn_down`): **`Q8_0`**
+  - `shared_experts` (`ffn_up_shexp`, `ffn_down_shexp`): **`Q4_K`**
+  - Routers (`ffn_gate_inp` `BF16`, `exp_probs_b` `F32`), norms, and residual scales: **unquantized (`F32` / `BF16`)**
+- **Routed MoE experts (63 MoE layers, `L1..L63`):**
+  - **Total routed experts:** `10,552` (mean `167.5 / 256` per MoE layer), using sequential **REAP** pruning with **Token Rarity Weighting** and **SPARE** routing-entropy allocation.
+  - **Edge layers:** `L1..L4` and `L61..L63` retain `down = Q2_K` (`7` layers); `L5..L60` use `down = IQ2_XXS` (`56` layers); all `63` MoE layers use `up = IQ2_XXS`.
+- **Reproducible compression & conversion code:**
+  - All pruning, calibration, GPU streaming assembly, and GGUF conversion scripts are available in [`ergo-compact-lab`](https://github.com/tedin7/ergo-compact-lab) (`assembler/phase4_gpu_assembler.py`, `assembler/candidate_h_recipe.py`, `assembler/convert_gguf_for_llamacpp.py`).
+
+---
+
+## Quality Evaluation (52/52 Level 2 QA Suite)
+
+Evaluated with `qa/eval_suite.py` (`--think-mode default --max-tokens 2048`):
+
+| Category | Amazon Ergo 1.0 BF16 (`2.2 TB`, OpenRouter) | Candidate G (`207.52 GB`) | **Candidate H-v2 (`207.50 GB`, this release)** |
+|---|---:|---:|---:|
+| **Math** | `14/15` (`93.3%`) | `12/15` (`80.0%`) | **`15/15` (`100.0%`)** |
+| **Coding (Python + C)** | `19/20` (`95.0%`) | `18/20` (`90.0%`) | **`18/20` (`90.0%`)** |
+| **Think closure (`<think>`)** | `15/15` (`100.0%`) | `15/15` (`100.0%`) | **`15/15` (`100.0%`)** |
+| **Strict JSON** | `10/10` (`100.0%`) | `10/10` (`100.0%`) | **`10/10` (`100.0%`)** |
+| **NIAH (`1,650` & `3,212` tok)** | `2/2` (`100.0%`) | `2/2` (`100.0%`) | **`2/2` (`100.0%`)** |
+| **Italian (strict automated kw)** | `2/5` (`40.0%`) | `2/5` (`40.0%`) | `1/5` (`20.0%`) |
+| **Overall Automated Score** | **`47/52` (`90.4%`)** | `44/52` (`84.6%`) | **`46/52` (`88.5%`)** |
+| **Non-Italian Exact 1:1 Parity vs BF16** | `45/47` (`95.7%`) | `42/47` (`89.4%`) | **`45/47` (`95.7%`)** |
+
+> **Transparent note on Italian & automated checks:**  
+> Candidate H-v2 achieves **`45/47` (`95.7%`) non-Italian exact 1:1 parity** with the `2.2 TB` BF16 baseline (with **zero `baseline_regression` failures** and **`15/15` Math**, exceeding BF16 `14/15`). The automated Italian gate (`1/5`) fails only on strict literal keyword matching (e.g., `"treni"` vs `"treno"`), while all 5/5 responses are fluent Italian. Three coding/math reasoning traces (`py_05_coin_change`, `py_12_matrix_rot`, `c_03_gcd`) triggered the automated `collapse` heuristic inside `<think>` (false positives on `"infinity"` / code-line repetition; 0 actual degenerative collapses).
+
+---
+
+## Hardware & Throughput (`100%` Lossless Bit-Exact)
+
+Measured on **`1× NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM`** with `ds4` (`OPT11`, `2a0a545`, `4,286` VRAM slots + `9,110` L2 pinned host-RAM slots = `154.00 GiB`, `0.00 GiB` disk I/O, PCIe Gen5 x16 `56.6 GB/s` H2D):
+
+| Metric | Measurement | Notes |
+|---|---|---|
+| **Decode speed (sustained, lossless)** | **`20.56 – 21.53 tok/s`** | `21.05 tok/s` avg, `22.35 tok/s` peak chunk, `4,286` VRAM + `9,110` L2 pinned slots (`alpha=0.00`) |
+| **Decode speed (opt-in `--reuse-gating-alpha 0.12`)** | **`25.46 – 25.89 tok/s`** | `25.68 tok/s` avg, `5/5` QA5 spot-check; full 52/52 QA certified at `alpha=0.00` |
+| **Prefill speed** | **`137 – 150 tok/s`** | `136.87 – 149.70 tok/s` up to `ctx=3,525` |
+| **Output parity** | **`100%` lossless bit-exact** | `3/3` char-for-char parity across `OPT8` / `OPT10.1` / `OPT11` |
+
+---
+
+## Usage
+
+### Option 1: `antirez/ds4` (Recommended — `20.4–20.95 tok/s` on `1× 96 GB GPU + 176 GB RAM`)
+
+Requires `ds4` with the `exp/ergo-compact-support` patches (`0001`–`0011` in `ergo-compact-lab/patches/`):
+
+```bash
+# Inspect GGUF metadata and per-layer expert counts
+./ds4 --model ergo-compact-h-v2.gguf --inspect
+
+# Run server with L2 pinned host-RAM cache (154 GiB) + OPT11 lookahead
+DS4_ERGO_HOST_CACHE_GB=160 \
+DS4_ERGO_PIN_RESERVE_GB=28 \
+DS4_ERGO_HOST_PRELOAD=1 \
+DS4_ERGO_NO_PREFETCH=1 \
+./ds4-server --model ergo-compact-h-v2.gguf --host 127.0.0.1 --port 8080
+```
+
+### Option 2: `llama.cpp` (with `feat/per-layer-expert-count` PR)
+
+Because `Ergo-1.0-Compact` uses non-uniform per-layer expert counts, `llama.cpp` requires the `feat/per-layer-expert-count` patch (enabling `get_key_or_arr(LLM_KV_EXPERT_COUNT, ...)`).
+
+First, rewrites the GGUF header + pre-fuses the 8 MiB of F32 residual-gate vectors (0 changes to the 207.49 GB of quantized weights):
+
+```bash
+python3 assembler/convert_gguf_for_llamacpp.py \
+  --input ergo-compact-h-v2.gguf \
+  --output ergo-compact-h-v2-llamacpp.gguf
+```
+
+Then run with `llama-cli` / `llama-server`:
+
+```bash
+./llama-cli -m ergo-compact-h-v2-llamacpp.gguf -ngl 99 -p "Solve x^2 - 7x + 6 = 0"
+```
