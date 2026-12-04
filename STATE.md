@@ -1,10 +1,10 @@
 # STATE.md — Stato Vivo del Progetto (`ergo-compact-lab`)
 
-- **Ultimo aggiornamento:** 2026-12-03 02:09 CET
-- **Fase corrente:** FASE 4 — IN CORSO (Candidato G + D013 SPARE/Rarity/EWU su A100-40GB)
-- **Stato globale:** FASE 4 IN CORSO — Pipeline 64 layer Candidato G (`207.55 GB` / `193.29 GiB`) con D013 (SPARE entropy gap, Token Rarity Weighting, test locale EWU) su `NVIDIA A100-SXM4-40GB` in `--ssd-streaming` + prefetch asincrono SP-MoE
+- **Ultimo aggiornamento:** 2026-12-04 04:14 UTC
+- **Fase corrente:** FASE 4 — IN CORSO (QA Livello 2 52/52 su Colab G4 Blackwell con Patch `0002` / D015)
+- **Stato globale:** FASE 4 IN CORSO — Runtime `ds4` ottimizzato per CUDA discreta (D015, Patch `0002` `06bb5f1`): prefill `8.10–10.58 tok/s` (`48x–62x`), decode `1.89–2.17 tok/s` (`15x–23x`), host RAM `0.41 GiB`, suite QA Livello 2 `52/52` in esecuzione su `ergo-fast-g4` (`phase4_g4_full52_qa.json`)
 - **Target dimensionale:** <= 195 GB (Colab G4/H100 + Mac/Linux 256 GB)
-- **Branch runtime `ds4`:** `exp/ergo-compact-support` (`7b98e6c` da `origin/ergo` `7d40ef8`, isolato da `feat/ergo-dspark`)
+- **Branch runtime `ds4`:** `exp/ergo-compact-support` (`06bb5f1` da `origin/ergo` `7d40ef8`, isolato da `feat/ergo-dspark`, zero push su `antirez/ds4`)
 
 ## Checklist Fasi
 - [x] **FASE 0** — Audit hardware Colab, audit `ds4` (`origin/ergo`), budget byte `Amazon-FMR/Ergo-bf16`
@@ -15,11 +15,11 @@
 - [ ] **FASE 5** — `REPORT_FINALE.md` e separazione rilasci (HF community vs micro-PR `antirez/ds4`)
 
 ## Risorse e Ultimo Check
-- Hardware: Colab `NVIDIA A100-SXM4-40GB` (`40 GiB` VRAM, `CUDA 13.0`, `12` vCPU, `83 GiB` RAM / `80 GiB` RAM avail, PyTorch `2.14.1+cu130`; fallback dopo G4 `3x` HTTP 503 e H100 `2x` HTTP 503) + controller VPS (`16` vCPU AVX2+FMA, `31 GiB` RAM, no GPU)
-- Spazio `/tmp`: Colab A100 `235 GiB` `/tmp` free (`0` shard residui in `/tmp/ergo-shard-cache`, `0` fixture residue; `12 GB` tmpfs free su controller VPS)
+- Hardware: Colab G4 (`NVIDIA RTX PRO 6000 Blackwell Server Edition`, `sm_120`, `CUDA 13.0`, `95.6 GiB` VRAM, `176 GiB` RAM; `ergo-fast-g4`) + controller VPS (`16` vCPU AVX2+FMA, `31 GiB` RAM, no GPU)
+- Memoria G4 (dopo D015 / Patch `0002`): `ds4-server` `VmHWM`/`VmRSS` `0.41 GiB` (`173 GiB` OS page cache disponibile, `+17.8 GiB` margine sui `155.23 GiB` di esperti non pinnati), VRAM `93,299 / 97,887 MiB` (`4.5 GiB` headroom; `3,850` coppie = `70.50 GiB`, di cui `1,024` coppie / `18.75 GiB` pinnate su `L1..L4`)
 - `HF_TOKEN`: verificato (presente in file `0600` fuori repo)
 - `OPENROUTER_API_KEY`: verificato (presente in file `0600` fuori repo)
-- Ultimo errore risolto: fix `CUBLAS_COMPUTE_32F_PEDANTIC` su A100 `sm_80` in `ergo_bf16_matmul_cuda` (`test_ergo_gpu` `35/35 PASS`) e chiave `ergo.expert_preload_order` in `assembler/build_compact_gguf.py`
+- Ultimo errore risolto: D015 / Patch `0002` (`06bb5f1`) — eliminato doppio consumo RAM `cudaMallocManaged` (`93 GiB -> 0.41 GiB`), frammentazione VMM `2 MiB` (`~12.5 GiB`), bypass `O_DIRECT` e thrashing disco; `make test-ergo-gpu` `35/35 PASS`, prefill `48x–62x`, decode `15x–23x`
 
 ## NEXT_STEP
-Eseguire la Fase 4 su `NVIDIA A100-SXM4-40GB` (Candidato G `207.55 GB` / `193.29 GiB` + D013): calibrazione `0.2:0.25:0.55` (`>= 4.096-8.192` token) con Token Rarity Weighting, allocazione SPARE `k_l in [112, 224]` (somma `8.470`), test rapido EWU locale su 1-2 layer centrali, assemblaggio streaming 64 layer con checkpointing e QA Livello 2 in `--ssd-streaming` + prefetch asincrono SP-MoE.
+Completare la suite QA Livello 2 `52/52` (`--think-mode default --max-tokens 2048`) su `ergo-fast-g4` (`phase4_g4_full52_qa.json`), analizzare i risultati rispetto alla baseline OpenRouter (`47/52 = 90.4%`) e procedere con la Fase 5 (`REPORT_FINALE.md` e separazione rilasci).

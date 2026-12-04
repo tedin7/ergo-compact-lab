@@ -116,8 +116,27 @@ index 1554fed..743d5bb 100644
  
      return c;
  }
+diff --git a/ds4_ergo_gpu.h b/ds4_ergo_gpu.h
+index d55f0c5..d64f797 100644
+--- a/ds4_ergo_gpu.h
++++ b/ds4_ergo_gpu.h
+@@ -29,6 +29,14 @@ typedef struct {
+ int ds4_gpu_ergo_rows(const ds4_ergo_args *args, ds4_gpu_tensor *out, ds4_gpu_tensor *aux,
+                       const ds4_gpu_tensor *x, const ds4_gpu_tensor *w, const ds4_gpu_tensor *v,
+                       const ds4_gpu_tensor *map);
++
++typedef struct ds4_ergo_uploader ds4_ergo_uploader;
++ds4_ergo_uploader *ds4_gpu_ergo_uploader_create(int device, uint64_t staging_bytes);
++void ds4_gpu_ergo_uploader_free(ds4_ergo_uploader *u);
++void *ds4_gpu_ergo_uploader_buf(ds4_ergo_uploader *u);
++uint64_t ds4_gpu_ergo_uploader_cap(const ds4_ergo_uploader *u);
++int ds4_gpu_ergo_uploader_copy(ds4_ergo_uploader *u, ds4_gpu_tensor *dst, uint64_t dst_offset,
++                               uint64_t bytes);
+ #ifdef __cplusplus
+ }
+ #endif
 diff --git a/ds4_ergo_gpu_impl.h b/ds4_ergo_gpu_impl.h
-index 3403d90..5393a68 100644
+index 3403d90..7e0935c 100644
 --- a/ds4_ergo_gpu_impl.h
 +++ b/ds4_ergo_gpu_impl.h
 @@ -18,6 +18,37 @@ static int ergo_project_tiled(float *out, const unsigned char *weight, const flo
@@ -196,8 +215,136 @@ index 3403d90..5393a68 100644
  #ifndef __HIPCC__
      if (type != 30 && batch >= 4) {
          unsigned quads = batch / 4;
+@@ -144,3 +186,127 @@ int ds4_gpu_ergo_rows(const ds4_ergo_args *p, ds4_gpu_tensor *out, ds4_gpu_tenso
+ #endif
+ #endif
+ }
++
++#if !defined(__OBJC__) && !defined(__HIPCC__)
++struct ds4_ergo_uploader {
++    int device;
++    cudaStream_t stream;
++    void *buf;
++    uint64_t cap;
++    int pinned;
++};
++
++ds4_ergo_uploader *ds4_gpu_ergo_uploader_create(int device, uint64_t staging_bytes) {
++    if (!staging_bytes)
++        return NULL;
++    if (!cuda_ok(cudaSetDevice(device), "Ergo uploader set device"))
++        return NULL;
++    ds4_ergo_uploader *u = (ds4_ergo_uploader *)calloc(1, sizeof(*u));
++    if (!u)
++        return NULL;
++    u->device = device;
++    u->cap = staging_bytes;
++    if (!cuda_ok(cudaStreamCreateWithFlags(&u->stream, cudaStreamNonBlocking), "Ergo uploader stream")) {
++        free(u);
++        return NULL;
++    }
++    if (cudaMallocHost(&u->buf, (size_t)staging_bytes) == cudaSuccess) {
++        u->pinned = 1;
++    } else {
++        (void)cudaGetLastError();
++        u->buf = NULL;
++        if (posix_memalign(&u->buf, 4096, (size_t)staging_bytes) != 0)
++            u->buf = malloc((size_t)staging_bytes);
++        if (!u->buf) {
++            (void)cudaStreamDestroy(u->stream);
++            free(u);
++            return NULL;
++        }
++        u->pinned = 0;
++    }
++    return u;
++}
++
++void ds4_gpu_ergo_uploader_free(ds4_ergo_uploader *u) {
++    if (!u)
++        return;
++    (void)cudaSetDevice(u->device);
++    (void)cudaStreamDestroy(u->stream);
++    if (u->buf) {
++        if (u->pinned)
++            (void)cudaFreeHost(u->buf);
++        else
++            free(u->buf);
++    }
++    free(u);
++}
++
++void *ds4_gpu_ergo_uploader_buf(ds4_ergo_uploader *u) {
++    return u ? u->buf : NULL;
++}
++
++uint64_t ds4_gpu_ergo_uploader_cap(const ds4_ergo_uploader *u) {
++    return u ? u->cap : 0;
++}
++
++int ds4_gpu_ergo_uploader_copy(ds4_ergo_uploader *u, ds4_gpu_tensor *dst, uint64_t dst_offset,
++                               uint64_t bytes) {
++    if (!u || !dst || !u->buf || !dst->ptr || dst_offset > dst->bytes ||
++        bytes > dst->bytes - dst_offset || bytes > u->cap)
++        return 0;
++    if (bytes == 0)
++        return 1;
++    if (!cuda_ok(cudaSetDevice(u->device), "Ergo uploader copy set device"))
++        return 0;
++    return cuda_ok(cudaMemcpyAsync((char *)dst->ptr + dst_offset, u->buf, (size_t)bytes,
++                                   cudaMemcpyHostToDevice, u->stream),
++                   "Ergo uploader H2D copy") &&
++           cuda_ok(cudaStreamSynchronize(u->stream), "Ergo uploader stream sync");
++}
++#else
++struct ds4_ergo_uploader {
++    void *buf;
++    uint64_t cap;
++};
++
++ds4_ergo_uploader *ds4_gpu_ergo_uploader_create(int device, uint64_t staging_bytes) {
++    (void)device;
++    if (!staging_bytes)
++        return NULL;
++    ds4_ergo_uploader *u = (ds4_ergo_uploader *)calloc(1, sizeof(*u));
++    if (!u)
++        return NULL;
++    u->buf = malloc((size_t)staging_bytes);
++    if (!u->buf) {
++        free(u);
++        return NULL;
++    }
++    u->cap = staging_bytes;
++    return u;
++}
++
++void ds4_gpu_ergo_uploader_free(ds4_ergo_uploader *u) {
++    if (!u)
++        return;
++    free(u->buf);
++    free(u);
++}
++
++void *ds4_gpu_ergo_uploader_buf(ds4_ergo_uploader *u) {
++    return u ? u->buf : NULL;
++}
++
++uint64_t ds4_gpu_ergo_uploader_cap(const ds4_ergo_uploader *u) {
++    return u ? u->cap : 0;
++}
++
++int ds4_gpu_ergo_uploader_copy(ds4_ergo_uploader *u, ds4_gpu_tensor *dst, uint64_t dst_offset,
++                               uint64_t bytes) {
++    if (!u || !dst || !u->buf || dst_offset > ds4_gpu_tensor_bytes(dst) ||
++        bytes > ds4_gpu_tensor_bytes(dst) - dst_offset || bytes > u->cap)
++        return 0;
++    if (bytes == 0)
++        return 1;
++    return ds4_gpu_tensor_write(dst, dst_offset, u->buf, bytes);
++}
++#endif
 diff --git a/ds4_ergo_graph.inc b/ds4_ergo_graph.inc
-index 403fa1e..6f92fab 100644
+index 403fa1e..94a778d 100644
 --- a/ds4_ergo_graph.inc
 +++ b/ds4_ergo_graph.inc
 @@ -25,17 +25,23 @@ enum ergo_weight {
@@ -226,15 +373,25 @@ index 403fa1e..6f92fab 100644
  } ergo_model;
  typedef struct {
      ds4_gpu_tensor *up, *down;
-@@ -47,6 +53,7 @@ typedef struct {
+@@ -47,20 +53,22 @@ typedef struct {
   * between the same readers without another copy or another worker pool. */
  typedef struct {
      uint64_t up_off, down_off;
 +    uint64_t up_bytes, down_bytes;
      void *up_ptr, *down_ptr;
++    ds4_gpu_tensor *up_tensor, *down_tensor;
++    uint64_t up_dst_off, down_dst_off;
      uint32_t pairs, index;
  } ergo_job;
-@@ -60,7 +67,6 @@ typedef struct {
+ typedef struct {
+     pthread_mutex_t lock;
+     pthread_cond_t work, finished;
+     pthread_t workers[4];
+-    int started, fd, direct_fd;
+-    bool use_direct, direct_decode, direct_failed;
++    int started, fd, direct_fd, device_id;
++    bool use_direct, direct_decode, direct_failed, use_device;
+     uint64_t direct_bytes;
      bool stop, error;
      ergo_job *jobs;
      uint32_t *done, head, end, completed;
@@ -242,11 +399,16 @@ index 403fa1e..6f92fab 100644
      ergo_slot *slots;
  } ergo_io;
  typedef struct ergo_session {
-@@ -71,11 +77,19 @@ typedef struct ergo_session {
+@@ -68,14 +76,23 @@ typedef struct ergo_session {
+     ds4_gpu_tensor **kv;
+     ds4_gpu_tensor *rope, *state, *norm, *qkv, *q, *attn, *branch, *mid, *shared, *expert_x, *expert_y;
+     ds4_gpu_tensor *routes, *map, *scores, *prob, *head;
++    ds4_gpu_tensor *slot_up_slab, *slot_down_slab;
      ergo_io io;
      ergo_slot banks[2]; /* Last 2*n cache entries are views when allocated. */
-     uint32_t batch, nslots, ctx;
+-    uint32_t batch, nslots, ctx;
 -    bool failed;
++    uint32_t batch, nslots, pinned_slots, ctx;
 +    bool failed, all_resident, disable_reuse_gating;
 +    float reuse_gating_alpha;
      uint64_t reserved;
@@ -263,19 +425,136 @@ index 403fa1e..6f92fab 100644
  } ergo_session;
  
  static bool ergo_read(int fd, uint64_t off, uint64_t bytes, void *target) {
-@@ -161,9 +175,9 @@ static void *ergo_reader(void *arg) {
+@@ -141,18 +158,84 @@ static bool ergo_read_expert(int fd, int *direct, uint64_t off, uint64_t bytes,
+     return ergo_read_weights(fd, off, bytes, target, staging);
+ }
+ 
++static bool ergo_use_device_weights(void) {
++#if !defined(__APPLE__) && !defined(DS4_ROCM_BUILD)
++    return !ds4_gpu_device_is_spark() && !getenv("DS4_ERGO_FORCE_MANAGED");
++#else
++    return false;
++#endif
++}
++
++static ds4_gpu_tensor *ergo_alloc_slot_tensor(bool use_device, uint64_t bytes) {
++    return use_device ? ds4_gpu_tensor_alloc(bytes) : ds4_gpu_tensor_alloc_managed(bytes);
++}
++
++static bool ergo_alloc_slot(ergo_slot *slot, bool use_device, uint64_t up_sz, uint64_t down_sz) {
++    slot->up = ergo_alloc_slot_tensor(use_device, up_sz);
++    slot->down = ergo_alloc_slot_tensor(use_device, down_sz);
++    if (use_device) {
++        slot->up_ptr = NULL;
++        slot->down_ptr = NULL;
++        if (!slot->up || !slot->down)
++            goto fail;
++    } else {
++        slot->up_ptr = slot->up ? ds4_gpu_tensor_contents(slot->up) : NULL;
++        slot->down_ptr = slot->down ? ds4_gpu_tensor_contents(slot->down) : NULL;
++        if (!slot->up_ptr || !slot->down_ptr)
++            goto fail;
++    }
++    return true;
++fail:
++    ds4_gpu_tensor_free(slot->up);
++    ds4_gpu_tensor_free(slot->down);
++    slot->up = NULL;
++    slot->down = NULL;
++    slot->up_ptr = NULL;
++    slot->down_ptr = NULL;
++    return false;
++}
++
++static bool ergo_read_to_tensor(int fd, int *direct, uint64_t off, uint64_t bytes,
++                                ds4_gpu_tensor *dst, uint64_t dst_off, uint64_t *from_direct,
++                                ds4_ergo_uploader *u) {
++    if (!u || !dst)
++        return false;
++    uint64_t cap = ds4_gpu_ergo_uploader_cap(u);
++    void *buf = ds4_gpu_ergo_uploader_buf(u);
++    if (!cap || !buf)
++        return false;
++    while (bytes) {
++        uint64_t n = bytes < cap ? bytes : cap;
++        int local_direct = direct ? *direct : -1;
++        if (!ergo_read_expert(fd, &local_direct, off, n, buf, from_direct, NULL))
++            return false;
++        if (direct)
++            *direct = local_direct;
++        if (!ds4_gpu_ergo_uploader_copy(u, dst, dst_off, n))
++            return false;
++        off += n;
++        dst_off += n;
++        bytes -= n;
++    }
++    return true;
++}
++
+ static void *ergo_reader(void *arg) {
+     ergo_io *io = arg;
+     void *staging = NULL;
++    ds4_ergo_uploader *uploader = NULL;
+ #ifdef __APPLE__
+     staging = malloc(ERGO_FILE_BUFFER);
+ #endif
++    if (io->use_device)
++        uploader = ds4_gpu_ergo_uploader_create(io->device_id, ERGO_FILE_BUFFER);
+     for (;;) {
+         pthread_mutex_lock(&io->lock);
+         while (io->head == io->end && !io->stop)
+             pthread_cond_wait(&io->work, &io->lock);
+         if (io->stop) {
+             pthread_mutex_unlock(&io->lock);
++            ds4_gpu_ergo_uploader_free(uploader);
+             free(staging);
+             return NULL;
+         }
+@@ -161,10 +244,19 @@ static void *ergo_reader(void *arg) {
          int preferred = io->use_direct && !io->direct_failed ? io->direct_fd : -1;
          int direct = preferred;
          pthread_mutex_unlock(&io->lock);
 -        bool ok = ergo_read_expert(io->fd, &direct, job.up_off, job.pairs * io->up_bytes,
-+        bool ok = ergo_read_expert(io->fd, &direct, job.up_off, job.pairs * job.up_bytes,
-                                    job.up_ptr, &from_direct, staging) &&
+-                                   job.up_ptr, &from_direct, staging) &&
 -                  ergo_read_expert(io->fd, &direct, job.down_off, job.pairs * io->down_bytes,
-+                  ergo_read_expert(io->fd, &direct, job.down_off, job.pairs * job.down_bytes,
-                                    job.down_ptr, &from_direct, staging);
+-                                   job.down_ptr, &from_direct, staging);
++        bool ok;
++        if (io->use_device) {
++            ok = uploader != NULL &&
++                 ergo_read_to_tensor(io->fd, &direct, job.up_off, job.pairs * job.up_bytes,
++                                     job.up_tensor, job.up_dst_off, &from_direct, uploader) &&
++                 ergo_read_to_tensor(io->fd, &direct, job.down_off, job.pairs * job.down_bytes,
++                                     job.down_tensor, job.down_dst_off, &from_direct, uploader);
++        } else {
++            ok = ergo_read_expert(io->fd, &direct, job.up_off, job.pairs * job.up_bytes,
++                                  job.up_ptr, &from_direct, staging) &&
++                 ergo_read_expert(io->fd, &direct, job.down_off, job.pairs * job.down_bytes,
++                                  job.down_ptr, &from_direct, staging);
++        }
          pthread_mutex_lock(&io->lock);
          io->direct_bytes += from_direct;
-@@ -207,10 +221,48 @@ static ds4_gpu_tensor *ergo_load_tensor(const ds4_model *model, const ds4_tensor
+         if (preferred >= 0 && direct < 0)
+@@ -198,7 +290,18 @@ static bool ergo_wait_reads(ergo_io *io, unsigned count, unsigned *index) {
+     return ok;
+ }
+ 
+-static ds4_gpu_tensor *ergo_load_tensor(const ds4_model *model, const ds4_tensor *t) {
++static ds4_gpu_tensor *ergo_load_tensor(const ds4_model *model, const ds4_tensor *t,
++                                        ds4_ergo_uploader *uploader) {
++    if (uploader) {
++        ds4_gpu_tensor *buf = ds4_gpu_tensor_alloc(t->bytes);
++        int no_direct = -1;
++        uint64_t dummy = 0;
++        if (buf && ergo_read_to_tensor(model->fd, &no_direct, t->abs_offset, t->bytes, buf, 0,
++                                       &dummy, uploader))
++            return buf;
++        ds4_gpu_tensor_free(buf);
++        return NULL;
++    }
+     ds4_gpu_tensor *buf = ds4_gpu_tensor_alloc_managed(t->bytes);
+     void *ptr = buf ? ds4_gpu_tensor_contents(buf) : NULL;
+     if (ptr && ergo_read_weights(model->fd, t->abs_offset, t->bytes, ptr, NULL))
+@@ -207,10 +310,48 @@ static ds4_gpu_tensor *ergo_load_tensor(const ds4_model *model, const ds4_tensor
      return NULL;
  }
  
@@ -327,7 +606,7 @@ index 403fa1e..6f92fab 100644
          t->ndim != (z   ? 3u
                      : y ? 2u
                          : 1u) ||
-@@ -218,9 +270,20 @@ static const ds4_tensor *ergo_weight_desc(const ds4_model *m, const char *name,
+@@ -218,9 +359,20 @@ static const ds4_tensor *ergo_weight_desc(const ds4_model *m, const char *name,
          fprintf(stderr, "ds4: wrong or missing Ergo tensor %s\n", name);
          return NULL;
      }
@@ -348,7 +627,29 @@ index 403fa1e..6f92fab 100644
  static void ergo_model_free(ergo_model *m) {
      if (!m)
          return;
-@@ -306,84 +369,150 @@ static bool ergo_model_load(ds4_engine *e, bool inspect) {
+@@ -283,10 +435,19 @@ static uint64_t ergo_memory_budget(const ds4_engine *e) {
+     if (!recommended)
+         recommended = host;
+     uint64_t budget = qwen4_streaming_memory_budget(host, recommended);
+-    uint64_t used = e->simulated_memory.bytes + (UINT64_C(2) << 30);
++    bool device_weights = ergo_use_device_weights();
++    uint64_t margin = device_weights ? (UINT64_C(4) << 30) : (UINT64_C(2) << 30);
++    uint64_t used = e->simulated_memory.bytes + margin;
+     budget = budget > used ? budget - used : 0;
++    if (device_weights) {
++        uint64_t dev_limit = recommended > used ? recommended - used : 0;
++        if (dev_limit < budget)
++            budget = dev_limit;
++    }
+     if (e->gpu_cfg.n_gpus == 1) {
+-        uint64_t limit = e->gpu_cfg.vram_bytes[0] - e->gpu_cfg.safety_margin_bytes;
++        uint64_t limit = e->gpu_cfg.vram_bytes[0] > e->gpu_cfg.safety_margin_bytes
++                             ? e->gpu_cfg.vram_bytes[0] - e->gpu_cfg.safety_margin_bytes
++                             : 0;
+         if (limit < budget)
+             budget = limit;
+     }
+@@ -306,84 +467,179 @@ static bool ergo_model_load(ds4_engine *e, bool inspect) {
      m->layers = calloc(DS4_N_LAYER, sizeof(*m->layers));
      if (!m->layers)
          return false;
@@ -510,6 +811,7 @@ index 403fa1e..6f92fab 100644
 +        }
 +    }
 +    m->resident = minimum;
++    ds4_ergo_uploader *uploader = NULL;
 +    if (!inspect) {
 +        m->budget = ergo_memory_budget(e);
 +        if (minimum > m->budget) {
@@ -518,7 +820,16 @@ index 403fa1e..6f92fab 100644
 +            free(layer_tensors);
 +            return false;
 +        }
-+        if (!(m->output = ergo_load_tensor(model, head)) || !(m->norm = ergo_load_tensor(model, norm))) {
++        if (ergo_use_device_weights()) {
++            uploader = ds4_gpu_ergo_uploader_create(e->gpu_cfg.device_indices[0], ERGO_FILE_BUFFER);
++            if (!uploader) {
++                free(layer_tensors);
++                return false;
++            }
++        }
++        if (!(m->output = ergo_load_tensor(model, head, uploader)) ||
++            !(m->norm = ergo_load_tensor(model, norm, uploader))) {
++            ds4_gpu_ergo_uploader_free(uploader);
 +            free(layer_tensors);
 +            return false;
 +        }
@@ -535,17 +846,36 @@ index 403fa1e..6f92fab 100644
                  continue;
              }
 -            if (!inspect && !(layer->w[i] = ergo_load_tensor(model, t)))
-+            if (!inspect && !(layer->w[i] = ergo_load_tensor(model, t))) {
++            if (!inspect && !(layer->w[i] = ergo_load_tensor(model, t, uploader))) {
++                ds4_gpu_ergo_uploader_free(uploader);
 +                free(layer_tensors);
                  return false;
 +            }
          }
      }
++    ds4_gpu_ergo_uploader_free(uploader);
++#ifdef __linux__
++    if (!inspect && uploader) {
++        (void)posix_fadvise(model->fd, (off_t)head->abs_offset, (off_t)head->bytes, POSIX_FADV_DONTNEED);
++        (void)posix_fadvise(model->fd, (off_t)norm->abs_offset, (off_t)norm->bytes, POSIX_FADV_DONTNEED);
++        for (uint32_t l = 0; l < DS4_N_LAYER; l++) {
++            bool moe = l >= g_ds4_shape.n_leading_dense;
++            for (int i = 0; i < (moe ? E_WEIGHT_COUNT : E_ROUTER); i++) {
++                if (i == E_BIAS)
++                    continue;
++                const ds4_tensor *t = layer_tensors[(size_t)l * E_WEIGHT_COUNT + (size_t)i];
++                if (t)
++                    (void)posix_fadvise(model->fd, (off_t)t->abs_offset, (off_t)t->bytes,
++                                        POSIX_FADV_DONTNEED);
++            }
++        }
++    }
++#endif
 +    free(layer_tensors);
  #ifdef __APPLE__
      if (!inspect && e->ssd_streaming && e->model.size > m->budget) {
          /* These weights are needed on every token. Keeping them resident also
-@@ -412,13 +541,46 @@ static uint32_t ergo_kv_capacity(const ergo_session *s, uint32_t layer) {
+@@ -412,13 +668,46 @@ static uint32_t ergo_kv_capacity(const ergo_session *s, uint32_t layer) {
      return (layer + 1) % g_ds4_shape.n_full_attn_interval && limit < s->ctx ? (uint32_t)limit : s->ctx;
  }
  
@@ -595,7 +925,16 @@ index 403fa1e..6f92fab 100644
      ergo_io *io = &s->io;
      pthread_mutex_lock(&io->lock);
      io->stop = true;
-@@ -459,6 +621,11 @@ static void ergo_session_free(ergo_session *s) {
+@@ -439,6 +728,8 @@ static void ergo_session_free(ergo_session *s) {
+         ds4_gpu_tensor_free(io->slots[j].up);
+         ds4_gpu_tensor_free(io->slots[j].down);
+     }
++    ds4_gpu_tensor_free(s->slot_up_slab);
++    ds4_gpu_tensor_free(s->slot_down_slab);
+     for (uint32_t l = 0; s->kv && l < DS4_N_LAYER; l++)
+         ds4_gpu_tensor_free(s->kv[l]);
+     ds4_gpu_tensor *buffers[] = {s->rope,   s->state,  s->norm,   s->qkv,      s->q,        s->attn,
+@@ -459,6 +750,11 @@ static void ergo_session_free(ergo_session *s) {
      free(s->prob_host);
      free(s->scores_host);
      free(s->emb_host);
@@ -607,7 +946,85 @@ index 403fa1e..6f92fab 100644
      free(s);
  }
  
-@@ -477,17 +644,23 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -468,6 +764,77 @@ static ds4_gpu_tensor *ergo_alloc(uint64_t elements) {
+ 
+ static bool ergo_preload(ergo_session *s, const ds4_engine *e);
+ 
++static bool ergo_pin_leading_layers(ergo_session *s, uint64_t host_bytes) {
++#ifdef __linux__
++    if (!s->io.use_device || s->all_resident || host_bytes <= (UINT64_C(20) << 30) ||
++        getenv("DS4_ERGO_NO_PIN"))
++        return true;
++    uint64_t target_ram = host_bytes - (UINT64_C(20) << 30);
++    if (s->m->total_expert_bytes <= target_ram)
++        return true;
++    uint64_t need_pin = s->m->total_expert_bytes - target_ram;
++    if (s->nslots <= DS4_N_EXPERT_USED * 4)
++        return true;
++    uint32_t max_pin_slots = s->nslots / 2;
++    if (max_pin_slots > s->nslots - DS4_N_EXPERT_USED * 4)
++        max_pin_slots = s->nslots - DS4_N_EXPERT_USED * 4;
++    uint32_t pinned_slots = 0;
++    uint64_t pinned_bytes = 0;
++    uint32_t last_layer = 0;
++    for (uint32_t l = g_ds4_shape.n_leading_dense; l < DS4_N_LAYER; l++) {
++        if (pinned_bytes >= need_pin)
++            break;
++        const ergo_layer *layer = &s->m->layers[l];
++        uint32_t nl = layer->n_experts;
++        if (pinned_slots + nl > max_pin_slots)
++            break;
++        for (uint32_t e = 0; e < nl; e++) {
++            uint32_t slot_idx = pinned_slots + e;
++            ergo_slot *slot = &s->io.slots[slot_idx];
++            uint32_t key = layer->expert_base + e;
++            slot->key = (int)key;
++            slot->age = UINT64_MAX;
++            s->directory[key] = (int)slot_idx;
++            s->io.jobs[e] = (ergo_job){
++                .up_off = layer->up->abs_offset + (uint64_t)e * layer->up_bytes,
++                .down_off = layer->down->abs_offset + (uint64_t)e * layer->down_bytes,
++                .up_bytes = layer->up_bytes,
++                .down_bytes = layer->down_bytes,
++                .up_ptr = slot->up_ptr,
++                .down_ptr = slot->down_ptr,
++                .up_tensor = slot->up,
++                .down_tensor = slot->down,
++                .up_dst_off = 0,
++                .down_dst_off = 0,
++                .pairs = 1,
++                .index = e};
++        }
++        ergo_start_reads(&s->io, nl);
++        if (!ergo_wait_reads(&s->io, nl, NULL))
++            return false;
++        (void)posix_fadvise(s->io.fd, (off_t)layer->up->abs_offset, (off_t)layer->up->bytes,
++                            POSIX_FADV_DONTNEED);
++        (void)posix_fadvise(s->io.fd, (off_t)layer->down->abs_offset, (off_t)layer->down->bytes,
++                            POSIX_FADV_DONTNEED);
++        pinned_slots += nl;
++        pinned_bytes += layer->up->bytes + layer->down->bytes;
++        last_layer = l;
++    }
++    s->pinned_slots = pinned_slots;
++    if (pinned_slots > 0)
++        fprintf(stderr,
++                "ds4: pinned %u Ergo expert pairs (layers %u..%u, %.2f GiB) in VRAM, %.2f GiB remaining "
++                "for page cache\n",
++                pinned_slots, g_ds4_shape.n_leading_dense, last_layer, ds4_bytes_to_gib(pinned_bytes),
++                ds4_bytes_to_gib(s->m->total_expert_bytes - pinned_bytes));
++    return true;
++#else
++    (void)s;
++    (void)host_bytes;
++    return true;
++#endif
++}
++
+ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ctx) {
+     if (!ds4_gpu_ergo_bind_device(e->gpu_cfg.device_indices[0]))
+         return false;
+@@ -477,17 +844,38 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
      session->ergo = s;
      s->m = e->ergo;
      s->ctx = ctx;
@@ -621,6 +1038,17 @@ index 403fa1e..6f92fab 100644
 -    io->down_bytes = s->m->down_bytes;
      io->fd = e->model.fd;
      io->direct_fd = -1;
++    io->use_device = ergo_use_device_weights();
++    io->device_id = e->gpu_cfg.device_indices[0];
++    uint64_t host_bytes = 0;
++#ifdef __linux__
++    host_bytes = glm_graph_host_memory_bytes();
++    if (!host_bytes) {
++        long pages = sysconf(_SC_PHYS_PAGES), size = sysconf(_SC_PAGESIZE);
++        if (pages > 0 && size > 0)
++            host_bytes = (uint64_t)pages * (uint64_t)size;
++    }
++#endif
  #if defined(__linux__) && defined(O_DIRECT)
 -    if (e->ssd_streaming && e->model.size > s->m->budget &&
 -        !((io->up_bytes | io->down_bytes) & 4095)) {
@@ -631,11 +1059,15 @@ index 403fa1e..6f92fab 100644
 +            break;
 +        }
 +    }
-+    if (e->ssd_streaming && e->model.size > s->m->budget && any_aligned) {
++    bool skip_direct = false;
++    if (io->use_device && host_bytes && !getenv("DS4_ERGO_FORCE_DIRECT") &&
++        (host_bytes >= e->model.size || s->m->budget >= e->model.size - host_bytes))
++        skip_direct = true;
++    if (!skip_direct && e->ssd_streaming && e->model.size > s->m->budget && any_aligned) {
          char file[64];
          snprintf(file, sizeof(file), "/proc/self/fd/%d", io->fd);
          io->direct_fd = open(file, O_RDONLY | O_DIRECT | O_CLOEXEC);
-@@ -500,13 +673,13 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -500,13 +888,13 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
      ds4_context_memory memory = ergo_context_memory(ctx, e->prefill_chunk);
      uint64_t d = DS4_N_EMBD, k = DS4_N_EXPERT_USED, n = DS4_N_EXPERT;
      uint64_t kvd = (uint64_t)DS4_N_HEAD_KV * DS4_N_HEAD_DIM;
@@ -654,7 +1086,7 @@ index 403fa1e..6f92fab 100644
      uint64_t budget = s->m->budget;
      pthread_mutex_lock(&s->m->budget_lock);
      uint64_t current = budget > s->m->resident ? budget - s->m->resident : 0;
-@@ -517,14 +690,22 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -517,14 +905,22 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
          current = share;
      /* The default chunk is a throughput target. Fit its temporary buffers
       * after reserving the permanent KV history and at least one expert pair. */
@@ -679,7 +1111,7 @@ index 403fa1e..6f92fab 100644
          wanted = available;
          if (e->ssd_streaming_cache_bytes) {
              wanted = e->ssd_streaming_cache_bytes / per;
-@@ -536,7 +717,7 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -536,7 +932,7 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
              }
          } else if (e->ssd_streaming_cache_experts) {
              wanted = e->ssd_streaming_cache_experts;
@@ -688,7 +1120,7 @@ index 403fa1e..6f92fab 100644
              /* Buffered expert reads also populate the macOS file cache. Filling
               * the entire remaining working set with private Metal buffers can
               * force the weights used every token into the VM compressor. On a
-@@ -547,14 +728,19 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -547,14 +943,19 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
              wanted = logical_slots;
          if (wanted > available)
              wanted = available;
@@ -711,7 +1143,7 @@ index 403fa1e..6f92fab 100644
      e->ergo_session_bytes += s->reserved;
      pthread_mutex_unlock(&s->m->budget_lock);
      s->batch = memory.prefill_cap;
-@@ -563,11 +749,19 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -563,11 +964,19 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
      io->jobs = calloc(n, sizeof(*io->jobs));
      io->done = calloc(n, sizeof(*io->done));
      io->slots = calloc(wanted, sizeof(*io->slots));
@@ -734,18 +1166,71 @@ index 403fa1e..6f92fab 100644
      for (uint32_t j = 0; j < wanted; j++)
          io->slots[j].key = -1;
      for (uint32_t l = 0; l < DS4_N_LAYER; l++) {
-@@ -603,8 +797,9 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+@@ -598,13 +1007,61 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+         !s->shared || !s->expert_x || !s->expert_y || !s->routes || !s->map || !s->prob || !s->scores ||
+         !s->head || !s->map_host || !s->scores_host || !s->prob_host || !s->emb_host)
+         return false;
++    if (io->use_device) {
++        uint64_t up_slab_bytes = 0, down_slab_bytes = 0;
++        if (s->all_resident) {
++            for (uint32_t l = g_ds4_shape.n_leading_dense; l < DS4_N_LAYER; l++) {
++                const ergo_layer *layer = &s->m->layers[l];
++                up_slab_bytes += (uint64_t)layer->n_experts * layer->up_bytes;
++                down_slab_bytes += (uint64_t)layer->n_experts * layer->down_bytes;
++            }
++        } else {
++            up_slab_bytes = (uint64_t)wanted * s->m->max_up_bytes;
++            down_slab_bytes = (uint64_t)wanted * s->m->max_down_bytes;
++        }
++        s->slot_up_slab = ds4_gpu_tensor_alloc(up_slab_bytes);
++        s->slot_down_slab = ds4_gpu_tensor_alloc(down_slab_bytes);
++        if (!s->slot_up_slab || !s->slot_down_slab)
++            return false;
++        if (s->all_resident) {
++            uint64_t up_off = 0, down_off = 0;
++            for (uint32_t l = g_ds4_shape.n_leading_dense; l < DS4_N_LAYER; l++) {
++                const ergo_layer *layer = &s->m->layers[l];
++                for (uint32_t j = 0; j < layer->n_experts; j++) {
++                    ergo_slot *slot = &io->slots[layer->expert_base + j];
++                    slot->up = ds4_gpu_tensor_view(s->slot_up_slab, up_off, layer->up_bytes);
++                    slot->down = ds4_gpu_tensor_view(s->slot_down_slab, down_off, layer->down_bytes);
++                    slot->up_ptr = slot->down_ptr = NULL;
++                    if (!slot->up || !slot->down)
++                        return false;
++                    up_off += layer->up_bytes;
++                    down_off += layer->down_bytes;
++                }
++            }
++        } else {
++            for (uint64_t j = 0; j < wanted; j++) {
++                ergo_slot *slot = &io->slots[j];
++                slot->up = ds4_gpu_tensor_view(s->slot_up_slab, j * s->m->max_up_bytes, s->m->max_up_bytes);
++                slot->down = ds4_gpu_tensor_view(s->slot_down_slab, j * s->m->max_down_bytes, s->m->max_down_bytes);
++                slot->up_ptr = slot->down_ptr = NULL;
++                if (!slot->up || !slot->down)
++                    return false;
++            }
++        }
++    }
+     for (int t = 0; t < 4; t++) {
+         if (pthread_create(io->workers + t, NULL, ergo_reader, io) != 0)
              return false;
          io->started++;
      }
-+    double cache_gib = s->all_resident ? (double)full_bytes / (1ull << 30) : (double)(wanted * per) / (1ull << 30);
-     fprintf(stderr, "ds4: Ergo SSD capacity %u expert pairs (%.2f GiB), KV %.2f GiB, prefill chunk %u\n",
+-    fprintf(stderr, "ds4: Ergo SSD capacity %u expert pairs (%.2f GiB), KV %.2f GiB, prefill chunk %u\n",
 -            s->nslots, (double)(wanted * per) / (1ull << 30), (double)memory.raw_bytes / (1ull << 30), s->batch);
-+            s->nslots, cache_gib, (double)memory.raw_bytes / (1ull << 30), s->batch);
++    double cache_gib = s->all_resident ? (double)full_bytes / (1ull << 30) : (double)(wanted * per) / (1ull << 30);
++    fprintf(stderr,
++            "ds4: Ergo SSD capacity %u expert pairs (%.2f GiB), KV %.2f GiB, prefill chunk %u, %s, O_DIRECT %s\n",
++            s->nslots, cache_gib, (double)memory.raw_bytes / (1ull << 30), s->batch,
++            io->use_device ? "device-vram" : "managed",
++            io->direct_fd >= 0 ? "enabled" : "disabled");
++    if (!ergo_pin_leading_layers(s, host_bytes))
++        return false;
      return ergo_preload(s, e);
  }
  
-@@ -617,7 +812,10 @@ static float ergo_bf_host(float x) {
+@@ -617,7 +1074,10 @@ static float ergo_bf_host(float x) {
  }
  
  static bool ergo_router(ergo_session *s, const ergo_layer *l, uint32_t b, uint32_t *offsets) {
@@ -757,7 +1242,7 @@ index 403fa1e..6f92fab 100644
      int *ids = xmalloc((size_t)b * k * sizeof(*ids));
      memset(offsets, 0, (n + 1) * sizeof(*offsets));
      for (unsigned row = 0; row < b; row++) {
-@@ -628,9 +826,18 @@ static bool ergo_router(ergo_session *s, const ergo_layer *l, uint32_t b, uint32
+@@ -628,9 +1088,18 @@ static bool ergo_router(ergo_session *s, const ergo_layer *l, uint32_t b, uint32
          for (unsigned i = 0; i < n; i++) {
              score[i] = 1.f / (1.f + expf(-score[i]));
              float v = score[i] + l->bias[i];
@@ -778,7 +1263,7 @@ index 403fa1e..6f92fab 100644
              if (j < k) {
                  memmove(selected + j + 1, selected + j, (k - 1 - j) * sizeof(*selected));
                  selected[j] = (int)i;
-@@ -675,9 +882,9 @@ static bool ergo_rows(ergo_session *s, uint32_t op, uint32_t rows, uint32_t dim,
+@@ -675,9 +1144,9 @@ static bool ergo_rows(ergo_session *s, uint32_t op, uint32_t rows, uint32_t dim,
  
  static bool ergo_shared(ergo_session *s, ergo_layer *l, unsigned b, unsigned width, bool moe) {
      unsigned d = DS4_N_EMBD;
@@ -790,7 +1275,7 @@ index 403fa1e..6f92fab 100644
          return false;
      return !moe ||
             ergo_rows(s, ERGO_NORM, b, d, s->shared, NULL, s->branch, l->w[E_SHARED], NULL, NULL, 0, 1);
-@@ -685,13 +892,14 @@ static bool ergo_shared(ergo_session *s, ergo_layer *l, unsigned b, unsigned wid
+@@ -685,13 +1154,14 @@ static bool ergo_shared(ergo_session *s, ergo_layer *l, unsigned b, unsigned wid
  
  static bool ergo_reserve(ergo_session *s, ergo_layer *l, unsigned layer, const uint32_t *experts,
                           unsigned count, int *slots, bool *hit) {
@@ -807,19 +1292,20 @@ index 403fa1e..6f92fab 100644
          hit[j] = slots[j] >= 0;
          if (hit[j]) {
              io->slots[slots[j]].age = s->epoch;
-@@ -701,16 +909,23 @@ static bool ergo_reserve(ergo_session *s, ergo_layer *l, unsigned layer, const u
+@@ -701,36 +1171,45 @@ static bool ergo_reserve(ergo_session *s, ergo_layer *l, unsigned layer, const u
      unsigned missing = 0;
      for (unsigned j = 0; j < count; j++)
          if (!hit[j]) {
-+            uint32_t key = l->expert_base + experts[j];
-             unsigned best = 0;
+-            unsigned best = 0;
 -            for (unsigned k = 1; k < s->nslots; k++)
 -                if (io->slots[k].age < io->slots[best].age)
 -                    best = k;
++            uint32_t key = l->expert_base + experts[j];
++            unsigned best = s->pinned_slots;
 +            if (s->all_resident) {
 +                best = key;
 +            } else {
-+                for (unsigned k = 1; k < s->nslots; k++)
++                for (unsigned k = s->pinned_slots + 1; k < s->nslots; k++)
 +                    if (io->slots[k].age < io->slots[best].age)
 +                        best = k;
 +            }
@@ -830,14 +1316,13 @@ index 403fa1e..6f92fab 100644
              if (!slot->up) {
 -                slot->up = ds4_gpu_tensor_alloc_managed(io->up_bytes);
 -                slot->down = ds4_gpu_tensor_alloc_managed(io->down_bytes);
+-                slot->up_ptr = slot->up ? ds4_gpu_tensor_contents(slot->up) : NULL;
+-                slot->down_ptr = slot->down ? ds4_gpu_tensor_contents(slot->down) : NULL;
+-                if (!slot->up_ptr || !slot->down_ptr)
 +                uint64_t up_sz = s->all_resident ? l->up_bytes : s->m->max_up_bytes;
 +                uint64_t down_sz = s->all_resident ? l->down_bytes : s->m->max_down_bytes;
-+                slot->up = ds4_gpu_tensor_alloc_managed(up_sz);
-+                slot->down = ds4_gpu_tensor_alloc_managed(down_sz);
-                 slot->up_ptr = slot->up ? ds4_gpu_tensor_contents(slot->up) : NULL;
-                 slot->down_ptr = slot->down ? ds4_gpu_tensor_contents(slot->down) : NULL;
-                 if (!slot->up_ptr || !slot->down_ptr)
-@@ -718,11 +933,13 @@ static bool ergo_reserve(ergo_session *s, ergo_layer *l, unsigned layer, const u
++                if (!ergo_alloc_slot(slot, io->use_device, up_sz, down_sz))
+                     return false;
              }
              if (slot->key >= 0)
                  s->directory[slot->key] = -1;
@@ -853,8 +1338,12 @@ index 403fa1e..6f92fab 100644
 +                           .down_bytes = l->down_bytes,
                             .up_ptr = slot->up_ptr,
                             .down_ptr = slot->down_ptr,
++                           .up_tensor = slot->up,
++                           .down_tensor = slot->down,
++                           .up_dst_off = 0,
++                           .down_dst_off = 0,
                             .pairs = 1,
-@@ -730,7 +947,7 @@ static bool ergo_reserve(ergo_session *s, ergo_layer *l, unsigned layer, const u
+                            .index = j};
              slots[j] = (int)best;
              s->directory[slot->key] = (int)best;
              s->misses++;
@@ -863,16 +1352,22 @@ index 403fa1e..6f92fab 100644
          }
      ergo_start_reads(io, missing);
      return true;
-@@ -750,7 +967,7 @@ static bool ergo_preload(ergo_session *s, const ds4_engine *e) {
-     if (limit > s->nslots)
-         limit = s->nslots;
+@@ -747,10 +1226,11 @@ static bool ergo_preload(ergo_session *s, const ds4_engine *e) {
+         return true;
+     if (order.type != GGUF_VALUE_UINT32)
+         return false;
+-    if (limit > s->nslots)
+-        limit = s->nslots;
++    uint32_t dyn_slots = s->nslots > s->pinned_slots ? s->nslots - s->pinned_slots : 0;
++    if (limit > dyn_slots)
++        limit = dyn_slots;
      const unsigned n = DS4_N_EXPERT, layers = DS4_N_LAYER;
 -    bool *selected = calloc((size_t)layers * n, sizeof(*selected));
 +    bool *selected = calloc(s->m->total_experts, sizeof(*selected));
      if (!selected)
          return false;
      ds4_cursor c = cursor_at(&e->model, order.data_pos);
-@@ -764,19 +981,27 @@ static bool ergo_preload(ergo_session *s, const ds4_engine *e) {
+@@ -764,19 +1244,29 @@ static bool ergo_preload(ergo_session *s, const ds4_engine *e) {
          }
          if (key == UINT32_MAX)
              break;
@@ -880,15 +1375,17 @@ index 403fa1e..6f92fab 100644
 +        uint32_t layer = key / n, expert = key % n;
 +        if (layer >= layers || layer < g_ds4_shape.n_leading_dense ||
 +            expert >= s->m->layers[layer].n_experts) {
-+            ok = false;
-+            break;
-+        }
-+        uint32_t flat_key = s->m->layers[layer].expert_base + expert;
-+        if (selected[flat_key]) {
              ok = false;
              break;
          }
 -        selected[key] = true;
++        uint32_t flat_key = s->m->layers[layer].expert_base + expert;
++        if (s->directory[flat_key] >= 0)
++            continue;
++        if (selected[flat_key]) {
++            ok = false;
++            break;
++        }
 +        selected[flat_key] = true;
          loaded++;
      }
@@ -904,7 +1401,7 @@ index 403fa1e..6f92fab 100644
                  experts[count++] = j;
          if (!count)
              continue;
-@@ -796,9 +1021,9 @@ static bool ergo_expert(ergo_session *s, ergo_layer *l, unsigned expert, unsigne
+@@ -796,9 +1286,9 @@ static bool ergo_expert(ergo_session *s, ergo_layer *l, unsigned expert, unsigne
      ds4_gpu_tensor *map = ds4_gpu_tensor_view(s->map, (uint64_t)first * 8, (uint64_t)rows * 8);
      ergo_slot *weights = s->io.slots + slot;
      bool ok = map && ergo_rows(s, ERGO_GATHER, rows, d, s->expert_x, NULL, s->norm, NULL, NULL, map, 0, 0) &&
@@ -916,7 +1413,7 @@ index 403fa1e..6f92fab 100644
                ergo_rows(s, ERGO_ROUTE, rows, d, s->routes, NULL, s->expert_y, l->w[E_EXPN], s->prob, map,
                          expert, 0);
      ds4_gpu_tensor_free(map);
-@@ -823,6 +1048,7 @@ static bool ergo_banks(ergo_session *s) {
+@@ -823,6 +1313,7 @@ static bool ergo_banks(ergo_session *s) {
          return true;
      unsigned n = DS4_N_EXPERT, first = s->nslots - 2 * n;
      ergo_io *io = &s->io;
@@ -924,18 +1421,29 @@ index 403fa1e..6f92fab 100644
      for (unsigned i = first; i < s->nslots; i++) {
          ergo_slot *slot = &io->slots[i];
          if (slot->key >= 0)
-@@ -833,20 +1059,20 @@ static bool ergo_banks(ergo_session *s) {
+@@ -833,20 +1324,27 @@ static bool ergo_banks(ergo_session *s) {
      }
      for (unsigned j = 0; j < 2; j++) {
          ergo_slot *bank = &s->banks[j];
 -        bank->up = ds4_gpu_tensor_alloc_managed(n * io->up_bytes);
 -        bank->down = ds4_gpu_tensor_alloc_managed(n * io->down_bytes);
-+        bank->up = ds4_gpu_tensor_alloc_managed(n * up_sz);
-+        bank->down = ds4_gpu_tensor_alloc_managed(n * down_sz);
-         bank->up_ptr = bank->up ? ds4_gpu_tensor_contents(bank->up) : NULL;
-         bank->down_ptr = bank->down ? ds4_gpu_tensor_contents(bank->down) : NULL;
-         if (!bank->up_ptr || !bank->down_ptr)
-             goto fail;
+-        bank->up_ptr = bank->up ? ds4_gpu_tensor_contents(bank->up) : NULL;
+-        bank->down_ptr = bank->down ? ds4_gpu_tensor_contents(bank->down) : NULL;
+-        if (!bank->up_ptr || !bank->down_ptr)
+-            goto fail;
++        bank->up = ergo_alloc_slot_tensor(io->use_device, n * up_sz);
++        bank->down = ergo_alloc_slot_tensor(io->use_device, n * down_sz);
++        if (io->use_device) {
++            bank->up_ptr = NULL;
++            bank->down_ptr = NULL;
++            if (!bank->up || !bank->down)
++                goto fail;
++        } else {
++            bank->up_ptr = bank->up ? ds4_gpu_tensor_contents(bank->up) : NULL;
++            bank->down_ptr = bank->down ? ds4_gpu_tensor_contents(bank->down) : NULL;
++            if (!bank->up_ptr || !bank->down_ptr)
++                goto fail;
++        }
          for (unsigned i = 0; i < n; i++) {
              ergo_slot *slot = &io->slots[first + j * n + i];
 -            slot->up = ds4_gpu_tensor_view(bank->up, i * io->up_bytes, io->up_bytes);
@@ -946,12 +1454,12 @@ index 403fa1e..6f92fab 100644
                  goto fail;
 -            slot->up_ptr = (char *)bank->up_ptr + i * io->up_bytes;
 -            slot->down_ptr = (char *)bank->down_ptr + i * io->down_bytes;
-+            slot->up_ptr = (char *)bank->up_ptr + i * up_sz;
-+            slot->down_ptr = (char *)bank->down_ptr + i * down_sz;
++            slot->up_ptr = io->use_device ? NULL : (char *)bank->up_ptr + i * up_sz;
++            slot->down_ptr = io->use_device ? NULL : (char *)bank->down_ptr + i * down_sz;
          }
      }
      return true;
-@@ -866,20 +1092,21 @@ fail:
+@@ -866,20 +1364,21 @@ fail:
  
  static void ergo_stage_layer(ergo_session *s, unsigned layer) {
      ergo_io *io = &s->io;
@@ -978,7 +1486,7 @@ index 403fa1e..6f92fab 100644
          ergo_slot *slot = &io->slots[first + i];
          /* The GPU reads this bank by position. Keep a preloaded hot expert's
           * independent LRU entry for subsequent generation. */
-@@ -891,35 +1118,140 @@ static void ergo_stage_layer(ergo_session *s, unsigned layer) {
+@@ -891,35 +1390,148 @@ static void ergo_stage_layer(ergo_session *s, unsigned layer) {
              slot->age = 0;
          }
      }
@@ -989,6 +1497,7 @@ index 403fa1e..6f92fab 100644
 -                                 .down_off = l->down->abs_offset + start * io->down_bytes,
 +    unsigned jobs;
 +    if (l->up_bytes == s->m->max_up_bytes && l->down_bytes == s->m->max_down_bytes) {
++        ergo_slot *bank = &s->banks[layer % 2];
 +        jobs = nl < 4 ? nl : 4;
 +        for (unsigned j = 0; j < jobs; j++) {
 +            unsigned start = nl * j / jobs, end = nl * (j + 1) / jobs;
@@ -999,6 +1508,10 @@ index 403fa1e..6f92fab 100644
 +                                     .down_bytes = l->down_bytes,
 +                                     .up_ptr = slot->up_ptr,
 +                                     .down_ptr = slot->down_ptr,
++                                     .up_tensor = bank->up,
++                                     .down_tensor = bank->down,
++                                     .up_dst_off = (uint64_t)start * s->m->max_up_bytes,
++                                     .down_dst_off = (uint64_t)start * s->m->max_down_bytes,
 +                                     .pairs = end - start,
 +                                     .index = j};
 +        }
@@ -1012,6 +1525,10 @@ index 403fa1e..6f92fab 100644
 +                                     .down_bytes = l->down_bytes,
 +                                     .up_ptr = slot->up_ptr,
 +                                     .down_ptr = slot->down_ptr,
++                                     .up_tensor = slot->up,
++                                     .down_tensor = slot->down,
++                                     .up_dst_off = 0,
++                                     .down_dst_off = 0,
 +                                     .pairs = 1,
 +                                     .index = j};
 +        }
@@ -1029,7 +1546,8 @@ index 403fa1e..6f92fab 100644
 +        return;
 +    const ergo_layer *next_l = s->m->layers + next_layer;
 +    unsigned max_pf = s->last_count[next_layer];
-+    unsigned cap = s->nslots / 4;
++    unsigned dyn_slots = s->nslots > s->pinned_slots ? s->nslots - s->pinned_slots : 0;
++    unsigned cap = dyn_slots / 4;
 +    if (cap > 64)
 +        cap = 64;
 +    if (max_pf > cap)
@@ -1045,21 +1563,15 @@ index 403fa1e..6f92fab 100644
 +        if (s->directory[key] >= 0)
 +            continue;
 +        int best = -1;
-+        for (unsigned k = 0; k < s->nslots; k++) {
++        for (unsigned k = s->pinned_slots; k < s->nslots; k++) {
 +            if (io->slots[k].age < s->epoch && (best < 0 || io->slots[k].age < io->slots[best].age))
 +                best = (int)k;
 +        }
 +        if (best < 0)
 +            break;
 +        ergo_slot *slot = io->slots + best;
-+        if (!slot->up) {
-+            slot->up = ds4_gpu_tensor_alloc_managed(s->m->max_up_bytes);
-+            slot->down = ds4_gpu_tensor_alloc_managed(s->m->max_down_bytes);
-+            slot->up_ptr = slot->up ? ds4_gpu_tensor_contents(slot->up) : NULL;
-+            slot->down_ptr = slot->down ? ds4_gpu_tensor_contents(slot->down) : NULL;
-+            if (!slot->up_ptr || !slot->down_ptr)
-+                break;
-+        }
++        if (!slot->up && !ergo_alloc_slot(slot, io->use_device, s->m->max_up_bytes, s->m->max_down_bytes))
++            break;
 +        if (slot->key >= 0)
 +            s->directory[slot->key] = -1;
 +        slot->key = -1;
@@ -1072,6 +1584,10 @@ index 403fa1e..6f92fab 100644
                                   .down_ptr = slot->down_ptr,
 -                                 .pairs = end - start,
 -                                 .index = j};
++                                 .up_tensor = slot->up,
++                                 .down_tensor = slot->down,
++                                 .up_dst_off = 0,
++                                 .down_dst_off = 0,
 +                                 .pairs = 1,
 +                                 .index = m};
 +        s->pf_slots[m] = (uint32_t)best;
@@ -1131,7 +1647,7 @@ index 403fa1e..6f92fab 100644
      if (staged) {
          s->staged_used += ne;
          /* The router fence has completed all GPU work from the previous
-@@ -931,7 +1263,7 @@ static bool ergo_moe(ergo_session *s, unsigned layer, unsigned b, bool staged) {
+@@ -931,15 +1543,16 @@ static bool ergo_moe(ergo_session *s, unsigned layer, unsigned b, bool staged) {
          if (!ds4_gpu_begin_commands() || !ergo_shared(s, l, b, s->m->shared, true))
              return false;
          for (unsigned j = 0; j < ne; j++) {
@@ -1140,7 +1656,18 @@ index 403fa1e..6f92fab 100644
              if (!ergo_expert(s, l, e, slot, offsets[e], offsets[e + 1] - offsets[e]))
                  return false;
          }
-@@ -966,16 +1298,21 @@ static bool ergo_moe(ergo_session *s, unsigned layer, unsigned b, bool staged) {
+     }
+     for (unsigned base = 0; !staged && base < ne;) {
+         unsigned count = ne - base;
+-        if (count > s->nslots)
+-            count = s->nslots;
++        unsigned dyn_slots = s->all_resident ? s->nslots : (s->nslots - s->pinned_slots);
++        if (count > dyn_slots)
++            count = dyn_slots;
+         if (!ergo_reserve(s, l, layer, experts + base, count, slots, hit) || !ds4_gpu_begin_commands())
+             return false;
+         if (base == 0 && !ergo_shared(s, l, b, s->m->shared, true))
+@@ -966,16 +1579,21 @@ static bool ergo_moe(ergo_session *s, unsigned layer, unsigned b, bool staged) {
          if (base < ne && !ergo_fence())
              return false;
      }
@@ -1166,7 +1693,7 @@ index 403fa1e..6f92fab 100644
      const ds4_tensor *tensors[] = {l->up, l->down};
      for (unsigned j = 0; j < 2; j++) {
          const ds4_tensor *t = tensors[j];
-@@ -984,6 +1321,39 @@ static void ergo_hint_next(const ergo_session *s, unsigned layer, unsigned b) {
+@@ -984,6 +1602,39 @@ static void ergo_hint_next(const ergo_session *s, unsigned layer, unsigned b) {
  }
  #endif
  
@@ -1206,7 +1733,7 @@ index 403fa1e..6f92fab 100644
  static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsigned pos, unsigned total_tokens,
                           bool logits, bool *interrupted) {
      ergo_session *s = session->ergo;
-@@ -998,8 +1368,16 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
+@@ -998,8 +1649,16 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
      for (unsigned i = 0; i < b; i++) {
          if ((unsigned)ids[i] >= DS4_N_VOCAB)
              return false;
@@ -1225,14 +1752,14 @@ index 403fa1e..6f92fab 100644
              pthread_mutex_lock(&s->io.lock);
              s->io.error = true;
              pthread_mutex_unlock(&s->io.lock);
-@@ -1023,15 +1401,18 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
+@@ -1023,15 +1682,18 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
       * at high route density. CUDA and ROCm keep reading the exact miss set. */
      bool staged = session->engine->backend == DS4_BACKEND_METAL && session->engine->ssd_streaming &&
                    b * DS4_N_EXPERT_USED >= 8 * n && s->nslots >= 2 * n + DS4_N_EXPERT_USED &&
 -                  s->nslots < (DS4_N_LAYER - g_ds4_shape.n_leading_dense) * n && ergo_banks(s);
 +                  s->nslots < s->m->total_experts && ergo_banks(s);
 +    bool prefetch = !staged && !s->all_resident && session->engine->ssd_streaming &&
-+                    s->nslots >= 4 * DS4_N_EXPERT_USED && !getenv("DS4_ERGO_NO_PREFETCH");
++                    s->nslots - s->pinned_slots >= 4 * DS4_N_EXPERT_USED && !getenv("DS4_ERGO_NO_PREFETCH");
      if (staged)
          ergo_stage_layer(s, g_ds4_shape.n_leading_dense);
      uint32_t power = session->engine->power_percent;
@@ -1246,7 +1773,7 @@ index 403fa1e..6f92fab 100644
          }
          double started = power < 100 ? now_sec() : 0;
          ergo_layer *l = s->m->layers + il;
-@@ -1051,33 +1432,34 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
+@@ -1051,33 +1713,34 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
          ergo_hint_next(s, il + 1, b);
  #endif
          if (!ergo_rows(s, ERGO_NORM, b, d, s->norm, NULL, s->state, l->w[E_AN], NULL, NULL, 0, 0) ||
@@ -1292,7 +1819,7 @@ index 403fa1e..6f92fab 100644
          }
          if (b > 1 && session->display_progress && il + 1 < DS4_N_LAYER) {
              unsigned current = pos + (uint64_t)b * (il + 1) / DS4_N_LAYER;
-@@ -1089,14 +1471,19 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
+@@ -1089,14 +1752,19 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
      }
      if (logits) {
          ds4_gpu_tensor *last = ds4_gpu_tensor_view(s->state, (uint64_t)(b - 1) * d * 4, (uint64_t)d * 4);
@@ -1318,7 +1845,7 @@ index 403fa1e..6f92fab 100644
  }
  
  static int ergo_extend(ds4_session *s, const int *ids, unsigned count, char *err, size_t errlen) {
-@@ -1127,7 +1514,8 @@ static int ergo_extend(ds4_session *s, const int *ids, unsigned count, char *err
+@@ -1127,7 +1795,8 @@ static int ergo_extend(ds4_session *s, const int *ids, unsigned count, char *err
          bool interrupted = false;
          if (!ergo_forward(s, ids + at, b, (unsigned)s->checkpoint.len, target, logits, &interrupted)) {
              bool gpu_ok = ds4_gpu_synchronize();
@@ -1328,6 +1855,15 @@ index 403fa1e..6f92fab 100644
              s->checkpoint_valid = false;
              if (interrupted && gpu_ok && reads_ok) {
                  snprintf(err, errlen, "Ergo request cancelled");
+@@ -1137,7 +1806,7 @@ static int ergo_extend(ds4_session *s, const int *ids, unsigned count, char *err
+                 /* A failed read can leave a published cache key pointing to
+                  * partial weights. All workers and GPU commands have drained.
+                  * Drop cached keys and replay the retained tokens on retry. */
+-                for (uint32_t j = 0; j < g->nslots; j++) {
++                for (uint32_t j = g->pinned_slots; j < g->nslots; j++) {
+                     ergo_slot *slot = &g->io.slots[j];
+                     if (slot->key >= 0)
+                         g->directory[slot->key] = -1;
 diff --git a/ds4_help.c b/ds4_help.c
 index 6441254..3aebfb7 100644
 --- a/ds4_help.c
