@@ -1043,6 +1043,47 @@ def _build_candidate_g_spare_recipe(config: dict[str, Any], spare_alloc: dict[in
     )
 
 
+def _build_recipe_from_json(config: dict[str, Any], recipe_json_path: Path) -> Recipe:
+    """Build a Recipe from a Candidate H recipe JSON (k_per_layer, up_qtype, down_qtype)."""
+    raw = json.loads(recipe_json_path.read_text(encoding="utf-8"))
+    num_layers = int(config["num_hidden_layers"])
+    num_dense = int(config["num_dense_blocks"])
+    k_per_layer = [int(k) for k in raw["k_per_layer"]]
+    up_qtype = list(raw["up_qtype"])
+    down_qtype = list(raw["down_qtype"])
+    specs: dict[int, LayerSpec] = {}
+    for l_idx in range(num_layers):
+        if l_idx < num_dense:
+            specs[l_idx] = LayerSpec(
+                layer_idx=l_idx,
+                is_dense=True,
+                num_experts=0,
+                method="dense",
+                up_qtype="BF16",
+                down_qtype="BF16",
+            )
+        else:
+            specs[l_idx] = LayerSpec(
+                layer_idx=l_idx,
+                is_dense=False,
+                num_experts=k_per_layer[l_idx],
+                method="reap",
+                up_qtype=str(up_qtype[l_idx]),
+                down_qtype=str(down_qtype[l_idx]),
+            )
+    return Recipe(
+        token_embd_qtype="Q8_0",
+        output_qtype="Q8_0",
+        attn_qkv_qtype="Q8_0",
+        attn_output_qtype="Q8_0",
+        ffn_up_qtype="Q8_0",
+        ffn_down_qtype="Q8_0",
+        ffn_up_shexp_qtype="Q4_K",
+        ffn_down_shexp_qtype="Q4_K",
+        layer_specs=specs,
+    )
+
+
 # ---------------------------------------------------------------------------
 # 3. Stage 1 (--stage pass1): Resumable BF16 Routing Entropy Profiling + SPARE
 # ---------------------------------------------------------------------------
@@ -1337,6 +1378,7 @@ def run_ewu_test(
     keep_k: int | None = None,
     lam: float = 0.1,
     eta: float = 0.5,
+    cal_source: str = "default",
 ) -> dict[str, Any]:
     """Evaluate Token Rarity Weighting & Local EWU before IQ2_XXS on 1-2 central layers."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -1355,13 +1397,25 @@ def run_ewu_test(
     if spare_path.exists():
         spare_k = json.loads(spare_path.read_text(encoding="utf-8"))["k_per_layer"]
 
-    batches = _remap_fallback_token_batches(
-        build_phase4_token_batches(
+    if cal_source == "candidate_h":
+        from qa.calibration_h_data import build_candidate_h_token_batches  # noqa: E402
+
+        raw_batches = build_candidate_h_token_batches(
+            tokenizer_json_path=tokenizer_json_path,
+            cal_tokens=cal_tokens,
+            hold_tokens=hold_tokens,
+            seq_len=seq_len,
+        )
+    else:
+        raw_batches = build_phase4_token_batches(
             tokenizer_json_path=tokenizer_json_path,
             cal_tokens=cal_tokens,
             holdout_tokens=hold_tokens,
             seq_len=seq_len,
-        ),
+        )
+
+    batches = _remap_fallback_token_batches(
+        raw_batches,
         vocab_size=int(config["vocab_size"]),
         tokenizer_json_path=tokenizer_json_path,
     )
@@ -1640,6 +1694,8 @@ def run_pass2(
     stop_after_layer: int | None = None,
     min_free_gb: float = MIN_FREE_DISK_GB,
     spare_alloc: dict[int, int] | None = None,
+    recipe_json_path: Path | None = None,
+    cal_source: str = "default",
 ) -> Path:
     """Run resumable sequential GGUF assembly from L-1, L0, L1..num_layers-1."""
     work_dir.mkdir(parents=True, exist_ok=True)
@@ -1673,7 +1729,10 @@ def run_pass2(
     else:
         h_bar_list = [0.0] * num_layers
 
-    recipe = _build_candidate_g_spare_recipe(config, spare_alloc)
+    if recipe_json_path is not None:
+        recipe = _build_recipe_from_json(config, recipe_json_path)
+    else:
+        recipe = _build_candidate_g_spare_recipe(config, spare_alloc)
     recipe.validate(config)
     plan = build_layout(config, recipe)
     by_name: dict[str, TensorPlan] = {t.name: t for t in plan}
@@ -1687,13 +1746,25 @@ def run_pass2(
     else:
         _, chat_template = make_synthetic_tokenizer(int(config["vocab_size"]))
 
-    batches = _remap_fallback_token_batches(
-        build_phase4_token_batches(
+    if cal_source == "candidate_h":
+        from qa.calibration_h_data import build_candidate_h_token_batches  # noqa: E402
+
+        raw_batches = build_candidate_h_token_batches(
+            tokenizer_json_path=tokenizer_json_path,
+            cal_tokens=cal_tokens,
+            hold_tokens=hold_tokens,
+            seq_len=seq_len,
+        )
+    else:
+        raw_batches = build_phase4_token_batches(
             tokenizer_json_path=tokenizer_json_path,
             cal_tokens=cal_tokens,
             holdout_tokens=hold_tokens,
             seq_len=seq_len,
-        ),
+        )
+
+    batches = _remap_fallback_token_batches(
+        raw_batches,
         vocab_size=int(config["vocab_size"]),
         tokenizer_json_path=tokenizer_json_path,
     )
@@ -2296,6 +2367,8 @@ def main(argv: Sequence[str] | None = None) -> int:
     parser.add_argument("--enable-ewu", action="store_true")
     parser.add_argument("--stop-after-layer", type=int, default=None)
     parser.add_argument("--min-free-gb", type=float, default=MIN_FREE_DISK_GB)
+    parser.add_argument("--recipe-json", type=Path, default=None)
+    parser.add_argument("--cal-source", default="default", choices=["default", "candidate_h"])
     args = parser.parse_args(argv)
 
     cfg = json.loads(args.config.read_text(encoding="utf-8"))
@@ -2350,6 +2423,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             tokenizer_json_path=args.tokenizer_json,
             device=args.device,
             n_threads=args.threads,
+            cal_source=args.cal_source,
         )
         print(json.dumps(res, indent=2))
     else:
@@ -2368,6 +2442,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             enable_ewu=args.enable_ewu,
             stop_after_layer=args.stop_after_layer,
             min_free_gb=args.min_free_gb,
+            recipe_json_path=args.recipe_json,
+            cal_source=args.cal_source,
         )
         print(json.dumps({"stage": "pass2", "output": str(out)}))
     return 0

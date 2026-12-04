@@ -117,3 +117,25 @@ Ogni decisione presa (o strategia scartata) viene registrata qui in poche righe 
   3. **Raccomandazione conservativa:** Per workload sensibili ad aritmetica esatta / costanti bit-level, raccomandare un fallback conservativo da **`~255–280 GB`** (es. `down_proj` centrale a `Q2_K` o pruning meno aggressivo).
   4. **Policy `CONTRIBUTING.md` per `antirez/ds4`:** Nessuna PR upstream verra aperta su `antirez/ds4` senza aver eseguito e superato l'intera suite richiesta (`make test`, `make cpu`, `make cuda-regression`, `ds4-bench`) ed ottenuto approvazione esplicita dell'utente.
 - **Motivo:** Garantire trasparenza assoluta sui numeri reali misurati (evitando falsi PASS su `44/52`), documentare il salto prestazionale end-to-end su Blackwell (`70x–840x`) e proteggere la qualita delle eventuali micro-PR verso `antirez/ds4`.
+
+### [2026-12-04] D018 — Ottimizzazioni CUDA lossless 0005–0008 su `exp/ergo-compact-support` (`b15a6ef`..`6dfa820`)
+- **Decisione:** Applicare in locale su `exp/ergo-compact-support` (zero push verso `antirez/ds4`) le quattro patch CUDA 100% lossless `0005`, `0006`, `0007` e `0008` per ridurre ulteriormente la latenza di decode/prefill su RTX PRO 6000 Blackwell (`sm_120a`):
+  1. **Patch `0005` (`b15a6ef` — `0005-Ergo-CUDA-adaptive-4-row-matvec-fused-up-ReLU2-pinne.patch`):**
+     - `kernel_ergo_project_b1_4r<TYPE, RELU2>` (4 righe/warp, 32 righe/blocco per `rows >= 8192`) + `kernel_ergo_project_t_act<TYPE, RELU2>` (8 righe/blocco per `rows < 8192` per saturare i 188 SM Blackwell).
+     - Fusione `ds4_gpu_ergo_project_relu2` (elimina 567 lanci kernel + round-trip VRAM/tok).
+     - Buffer router host pinned (`cudaHostAlloc`) + `cudaMemcpyAsync` per `map`/`prob`, skip di 63 `ergo_fence()` ridondanti su CUDA e headroom slab a `2.5 GiB` (`+82` slot VRAM).
+  2. **Patch `0006` (`da2f397` — `0006-Ergo-CUDA-2-tier-exact-VRAM-slabs-GQA-shared-KV-attn.patch`):**
+     - Pool dinamico VRAM a 2 tier a dimensione esatta (`16.50 MiB` `IQ2_XXS` vs `18.75 MiB` `Q2_K`, eliminando `~6.4 GiB` di padding -> `4,295`–`4,299` slot VRAM = `+445` slot rispetto ai `3,850` di `OPT4`).
+     - GQA 8:1 shared-KV Split-K Flash-Decoding (`kernel_ergo_attn_split_gqa`, 8 Q-head/blocco su tile KV da 4 token in `__shared__`).
+     - Fusione `ds4_gpu_ergo_mix_norm` (`kernel_ergo_mix_norm_fast`, `saved[4]` in registri, `-127` lanci/tok) e overlap di `ergo_shared` con `ds4_gpu_ergo_read_async` non bloccante (`scores` D2H su stream dedicato) + routing CPU (`b==1` CUDA).
+  3. **Patch `0007` (`0432098` — `0007-Ergo-CUDA-O-1-LRU-batched-b-1-ERGO_ROUTE-8x-float4-G.patch`):**
+     - LRU doppiamente concatenato `O(1)` per tier dinamico (elimina la scansione lineare di oltre 3.000 slot per miss).
+     - `ds4_gpu_ergo_route_batch_b1` batched per `b=1` (`<<<8, 512>>>`, `down_proj` scrive direttamente su `s->routes[slot]`, eliminando 441 lanci + round-trip `s->expert_y`/tok).
+     - Caricamenti cooperativi `float4` dei tile KV in `kernel_ergo_attn_split_gqa` + `kernel_ergo_prep_b1_fast` (1 warp/head) + riserva configurabile di page-cache host `ergo_host_pin_reserve` (`DS4_ERGO_PIN_RESERVE_GB`).
+  4. **Patch `0008` (`6dfa820` — `0008-Ergo-CUDA-sub-expert-parallel-H2D-striping-12-.patch`):**
+     - Striping H2D parallelo sub-expert a 4 vie su 12 reader worker (`ERGO_IO_WORKERS=12`): suddivide dinamicamente `up` e `down` di ciascun miss in half-slice allineate a 4096 byte quando `missing <= 3` (4 sub-job/miss) o 2 slice quando `missing <= 6`, superando il collo di bottiglia `pread` single-thread (`15.44 GB/s` / `1.121 ms/pair` -> `42.82 GB/s` / `0.404 ms/pair` a 4 thread = `2.77x`).
+- **Motivo (verifiche su RTX PRO 6000 Blackwell `sm_120a`):**
+  - **Patch `0005`:** `0` warning, `35/35` `test_ergo_gpu` PASS, `up+ReLU²` `0.000e+00` BIT-EXACT PASS; `IQ2_XXS down` `0.046 -> 0.019 ms` (`2.42x`), `Q2_K down` `0.046 -> 0.021 ms` (`2.19x`), `Q8_0 QKV` `0.090 -> 0.029 ms` (`3.10x`, `2,877.7 GB/s` L2), `Q8_0 O` `0.078 -> 0.029 ms` (`2.69x`), roofline GPU compute `~35 ms/tok` (`~28.5 tok/s`).
+  - **Patch `0006`:** `make cpu` `0` warning, `sm_120a` `0` warning, `35/35` `test_ergo_gpu` PASS; `MIX_NORM` `0.000e+00` BIT-EXACT (`1.310 -> 0.787 ms/tok`, `1.67x`), `ASYNC_D2H` `0.000e+00` BIT-EXACT, `GQA ERGO_ATTN` parita `1.19e-7` (`0.000e+00` su KV ring wrap), `ctx=128`: `1.82 ms`, `ctx=1024`: `2.59 ms` (`54.9x` vs upstream), `ctx=3072`: `5.57 ms` (`98.0x` vs upstream).
+  - **Patch `0007`:** `make cpu` `0` warning, `sm_120a` `0` warning, `35/35` `test_ergo_gpu` PASS; `ROUTE_BATCH` `0.000e+00` BIT-EXACT (`2.065 -> 0.258 ms/tok`, `8.00x`), `GQA float4 ERGO_ATTN`: `ctx=128`: `1.70 ms`, `ctx=1024`: `2.46 ms` (`57.8x`), `ctx=3072`: `5.24 ms` (`104.3x` vs upstream `546.2 ms`), `ERGO_PREP_B1`: `0.132 ms/tok`. Live G4 `OPT7`: prefill **`148.10 tok/s`** (chunk `2,048`, `+10.9%` vs `OPT4`, **`871x`** vs baseline), decode `ctx=3,496` **`9.61 tok/s`** (`10.00 tok/s` chunk).
+  - **Patch `0008`:** `make cpu` `0` warning, `sm_120a` `0` warning; benchmark live warm-cache `OPT8` accodato su Candidato H (`0` I/O disco).

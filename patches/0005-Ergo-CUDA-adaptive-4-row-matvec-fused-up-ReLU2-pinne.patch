@@ -1,0 +1,524 @@
+From b15a6ef0c5bd28d2f058febb7ae37940c2ef4096 Mon Sep 17 00:00:00 2001
+From: tedin7 <tommasoderosa94@gmail.com>
+Date: Fri, 4 Dec 2026 08:00:34 +0100
+Subject: [PATCH] Ergo CUDA: adaptive 4-row matvec, fused up+ReLU2, pinned
+ router & slab margin
+
+---
+ ds4_ergo_gpu.h      |   7 ++
+ ds4_ergo_gpu_impl.h | 124 +++++++++++++++++++++++++++-
+ ds4_ergo_graph.inc  |  35 ++++----
+ metal/ergo.metal    | 197 +++++++++++++++++++++++++++++++++++++++++++-
+ 4 files changed, 343 insertions(+), 20 deletions(-)
+
+diff --git a/ds4_ergo_gpu.h b/ds4_ergo_gpu.h
+index 86e8737..115a2d8 100644
+--- a/ds4_ergo_gpu.h
++++ b/ds4_ergo_gpu.h
+@@ -18,6 +18,13 @@ int ds4_gpu_ergo_bind_device(int device);
+  * F32. Branch rounding takes place between projections, never in the dot. */
+ int ds4_gpu_ergo_project(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight, const ds4_gpu_tensor *input,
+                          uint32_t type, uint32_t width, uint32_t rows, uint32_t batch);
++int ds4_gpu_ergo_project_relu2(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight,
++                               const ds4_gpu_tensor *input, uint32_t type, uint32_t width,
++                               uint32_t rows, uint32_t batch);
++void *ds4_gpu_ergo_host_alloc(uint64_t bytes);
++void ds4_gpu_ergo_host_free(void *ptr);
++int ds4_gpu_ergo_tensor_write_async(ds4_gpu_tensor *dst, uint64_t offset,
++                                    const void *src, uint64_t bytes);
+ /* Each subgroup owns a row. The graph supplies valid buffer spans and indices.
+  * For ROUTE, map[2*r:2*r+2] contains the source token and destination slot. */
+ enum ds4_ergo_op { ERGO_NORM, ERGO_MIX, ERGO_RELU2, ERGO_GATHER, ERGO_ROUTE, ERGO_SUM, ERGO_PREP, ERGO_ATTN };
+diff --git a/ds4_ergo_gpu_impl.h b/ds4_ergo_gpu_impl.h
+index d958394..08dcc7a 100644
+--- a/ds4_ergo_gpu_impl.h
++++ b/ds4_ergo_gpu_impl.h
+@@ -57,8 +57,9 @@ int ds4_gpu_ergo_bind_device(int device) {
+ #endif
+ }
+ 
+-int ds4_gpu_ergo_project(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight, const ds4_gpu_tensor *input,
+-                         uint32_t type, uint32_t width, uint32_t rows, uint32_t batch) {
++static inline int ergo_project_validate(const ds4_gpu_tensor *out, const ds4_gpu_tensor *weight,
++                                        const ds4_gpu_tensor *input, uint32_t type, uint32_t width,
++                                        uint32_t rows, uint32_t batch, uint32_t *stride_out) {
+     if (!width || !rows || !batch || width > UINT32_MAX / 2 ||
+         (type != 30 && type != 8 && type != 12 && type != 16 && type != 10) ||
+         (type == 8 && width % 32) || ((type == 10 || type == 12 || type == 16) && width % 256))
+@@ -72,6 +73,40 @@ int ds4_gpu_ergo_project(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight, cons
+         ds4_gpu_tensor_bytes(input) / sizeof(float) < (uint64_t)width * batch ||
+         ds4_gpu_tensor_bytes(out) / sizeof(float) < (uint64_t)rows * batch)
+         return 0;
++    *stride_out = stride;
++    return 1;
++}
++
++#ifndef __OBJC__
++template <bool RELU2>
++static inline int ergo_launch_b1_4r(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight,
++                                    const ds4_gpu_tensor *input, uint32_t type, uint32_t width,
++                                    uint32_t rows, uint32_t stride) {
++    unsigned grid = (unsigned)(((uint64_t)rows + 31u) / 32u);
++    float *y = (float *)out->ptr;
++    const unsigned char *w = (const unsigned char *)weight->ptr;
++    const float *x = (const float *)input->ptr;
++    if (type == 8)
++        kernel_ergo_project_b1_4r<8, RELU2><<<grid, 256>>>(y, w, x, width, rows, stride);
++    else if (type == 10)
++        kernel_ergo_project_b1_4r<10, RELU2><<<grid, 256>>>(y, w, x, width, rows, stride);
++    else if (type == 12)
++        kernel_ergo_project_b1_4r<12, RELU2><<<grid, 256>>>(y, w, x, width, rows, stride);
++    else
++        kernel_ergo_project_b1_4r<16, RELU2><<<grid, 256>>>(y, w, x, width, rows, stride);
++#ifdef __HIPCC__
++    return hipGetLastError() == hipSuccess;
++#else
++    return cudaGetLastError() == cudaSuccess;
++#endif
++}
++#endif
++
++int ds4_gpu_ergo_project(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight, const ds4_gpu_tensor *input,
++                         uint32_t type, uint32_t width, uint32_t rows, uint32_t batch) {
++    uint32_t stride = 0;
++    if (!ergo_project_validate(out, weight, input, type, width, rows, batch, &stride))
++        return 0;
+ #ifdef __OBJC__
+     @autoreleasepool {
+         bool use_matrix =
+@@ -100,6 +135,8 @@ int ds4_gpu_ergo_project(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight, cons
+         return ds4_gpu_finish_command_buffer(cb, owned, "Ergo projection");
+     }
+ #else
++    if (batch == 1 && rows >= 8192 && (rows & 3u) == 0 && (type == 8 || type == 10 || type == 12 || type == 16))
++        return ergo_launch_b1_4r<false>(out, weight, input, type, width, rows, stride);
+     if (type != 30 && batch >= 8 && rows % 32 == 0) {
+         float *y = (float *)out->ptr;
+         const unsigned char *w = (const unsigned char *)weight->ptr;
+@@ -241,6 +278,44 @@ int ds4_gpu_ergo_rows(const ds4_ergo_args *p, ds4_gpu_tensor *out, ds4_gpu_tenso
+ #endif
+ }
+ 
++int ds4_gpu_ergo_project_relu2(ds4_gpu_tensor *out, const ds4_gpu_tensor *weight,
++                               const ds4_gpu_tensor *input, uint32_t type, uint32_t width,
++                               uint32_t rows, uint32_t batch) {
++#ifndef __OBJC__
++    if (batch == 1 && (type == 8 || type == 10 || type == 12 || type == 16)) {
++        uint32_t stride = 0;
++        if (!ergo_project_validate(out, weight, input, type, width, rows, batch, &stride))
++            return 0;
++        if (rows >= 8192 && (rows & 3u) == 0)
++            return ergo_launch_b1_4r<true>(out, weight, input, type, width, rows, stride);
++        dim3 grid(((uint64_t)rows + 7) / 8, 1);
++        float *y = (float *)out->ptr;
++        const unsigned char *w = (const unsigned char *)weight->ptr;
++        const float *x = (const float *)input->ptr;
++        if (type == 8)
++            kernel_ergo_project_t_act<8, true><<<grid, 256>>>(y, w, x, width, rows, stride);
++        else if (type == 10)
++            kernel_ergo_project_t_act<10, true><<<grid, 256>>>(y, w, x, width, rows, stride);
++        else if (type == 12)
++            kernel_ergo_project_t_act<12, true><<<grid, 256>>>(y, w, x, width, rows, stride);
++        else
++            kernel_ergo_project_t_act<16, true><<<grid, 256>>>(y, w, x, width, rows, stride);
++#ifdef __HIPCC__
++        return hipGetLastError() == hipSuccess;
++#else
++        return cudaGetLastError() == cudaSuccess;
++#endif
++    }
++#endif
++    if (!ds4_gpu_ergo_project(out, weight, input, type, width, rows, batch))
++        return 0;
++    ds4_ergo_args args = {};
++    args.op = ERGO_RELU2;
++    args.dim = rows;
++    args.rows = batch;
++    return ds4_gpu_ergo_rows(&args, out, NULL, out, NULL, NULL, NULL);
++}
++
+ #if !defined(__OBJC__) && !defined(__HIPCC__)
+ struct ds4_ergo_uploader {
+     int device;
+@@ -337,6 +412,38 @@ int ds4_gpu_ergo_uploader_copy(ds4_ergo_uploader *u, ds4_gpu_tensor *dst, uint64
+     return ds4_gpu_ergo_uploader_queue(u, 0, dst, dst_offset, bytes) &&
+            ds4_gpu_ergo_uploader_sync(u);
+ }
++
++void *ds4_gpu_ergo_host_alloc(uint64_t bytes) {
++    void *p = NULL;
++    size_t sz = bytes ? (size_t)bytes : 1u;
++    if (cudaHostAlloc(&p, sz, cudaHostAllocDefault) == cudaSuccess) {
++        memset(p, 0, sz);
++        return p;
++    }
++    (void)cudaGetLastError();
++    return NULL;
++}
++
++void ds4_gpu_ergo_host_free(void *ptr) {
++    if (ptr)
++        (void)cudaFreeHost(ptr);
++}
++
++int ds4_gpu_ergo_tensor_write_async(ds4_gpu_tensor *dst, uint64_t offset,
++                                    const void *src, uint64_t bytes) {
++    if (!dst || !src || offset > dst->bytes || bytes > dst->bytes - offset)
++        return 0;
++    if (bytes == 0)
++        return 1;
++    int d = ds4_tensor_device_idx(dst);
++    int ok = 0;
++    WITH_DEVICE(g_gpu[d].device_id) {
++        ok = cuda_ok(cudaMemcpyAsync((char *)dst->ptr + offset, src, (size_t)bytes,
++                                   cudaMemcpyHostToDevice, 0),
++                     "Ergo async tensor write");
++    }
++    return ok;
++}
+ #else
+ struct ds4_ergo_uploader {
+     void *buf[2];
+@@ -400,4 +507,17 @@ int ds4_gpu_ergo_uploader_copy(ds4_ergo_uploader *u, ds4_gpu_tensor *dst, uint64
+     return ds4_gpu_ergo_uploader_queue(u, 0, dst, dst_offset, bytes) &&
+            ds4_gpu_ergo_uploader_sync(u);
+ }
++
++void *ds4_gpu_ergo_host_alloc(uint64_t bytes) {
++    return calloc(1, bytes ? (size_t)bytes : 1u);
++}
++
++void ds4_gpu_ergo_host_free(void *ptr) {
++    free(ptr);
++}
++
++int ds4_gpu_ergo_tensor_write_async(ds4_gpu_tensor *dst, uint64_t offset,
++                                    const void *src, uint64_t bytes) {
++    return ds4_gpu_tensor_write(dst, offset, src, bytes);
++}
+ #endif
+diff --git a/ds4_ergo_graph.inc b/ds4_ergo_graph.inc
+index 3e97895..ca0d929 100644
+--- a/ds4_ergo_graph.inc
++++ b/ds4_ergo_graph.inc
+@@ -481,7 +481,7 @@ static uint64_t ergo_memory_budget(const ds4_engine *e) {
+         recommended = host;
+     uint64_t budget = qwen4_streaming_memory_budget(host, recommended);
+     bool device_weights = ergo_use_device_weights();
+-    uint64_t margin = device_weights ? (UINT64_C(4) << 30) : (UINT64_C(2) << 30);
++    uint64_t margin = device_weights ? UINT64_C(2684354560) : (UINT64_C(2) << 30);
+     uint64_t used = e->simulated_memory.bytes + margin;
+     budget = budget > used ? budget - used : 0;
+     if (device_weights) {
+@@ -793,12 +793,12 @@ static void ergo_session_free(ergo_session *s) {
+     free(io->done);
+     free(io->jobs);
+     free(s->kv);
+-    free(s->map_host);
++    ds4_gpu_ergo_host_free(s->map_host);
+     free(s->router_ids);
+     free(s->router_cursor);
+-    free(s->prob_host);
+-    free(s->scores_host);
+-    free(s->emb_host);
++    ds4_gpu_ergo_host_free(s->prob_host);
++    ds4_gpu_ergo_host_free(s->scores_host);
++    ds4_gpu_ergo_host_free(s->emb_host);
+     free(s->emb_raw);
+     free(s->last_experts);
+     free(s->last_count);
+@@ -1055,12 +1055,12 @@ static bool ergo_session_create(ds4_session *session, ds4_engine *e, uint32_t ct
+     s->prob = ergo_alloc(b * k);
+     s->scores = ergo_alloc(b * n);
+     s->head = ergo_alloc(DS4_N_VOCAB);
+-    s->map_host = calloc(2 * b * k, sizeof(int));
++    s->map_host = ds4_gpu_ergo_host_alloc((uint64_t)2 * b * k * sizeof(int));
+     s->router_ids = calloc((size_t)b * k, sizeof(*s->router_ids));
+     s->router_cursor = calloc(n, sizeof(*s->router_cursor));
+-    s->scores_host = calloc(b * n, sizeof(float));
+-    s->prob_host = calloc(b * k, sizeof(float));
+-    s->emb_host = calloc(b * d, sizeof(float));
++    s->scores_host = ds4_gpu_ergo_host_alloc((uint64_t)b * n * sizeof(float));
++    s->prob_host = ds4_gpu_ergo_host_alloc((uint64_t)b * k * sizeof(float));
++    s->emb_host = ds4_gpu_ergo_host_alloc((uint64_t)b * d * sizeof(float));
+     if (!s->rope || !s->state || !s->norm || !s->qkv || !s->q || !s->attn || !s->branch || !s->mid ||
+         !s->shared || !s->expert_x || !s->expert_y || !s->routes || !s->map || !s->prob || !s->scores ||
+         !s->head || !s->map_host || !s->router_ids || !s->router_cursor || !s->scores_host ||
+@@ -1189,8 +1189,8 @@ static bool ergo_router(ergo_session *s, const ergo_layer *l, uint32_t b, uint32
+         s->map_host[2 * idx] = (int)(r / k);
+         s->map_host[2 * idx + 1] = (int)r;
+     }
+-    return ds4_gpu_tensor_write(s->map, 0, s->map_host, (uint64_t)b * k * 8) &&
+-           ds4_gpu_tensor_write(s->prob, 0, s->prob_host, (uint64_t)b * k * 4);
++    return ds4_gpu_ergo_tensor_write_async(s->map, 0, s->map_host, (uint64_t)b * k * 8) &&
++           ds4_gpu_ergo_tensor_write_async(s->prob, 0, s->prob_host, (uint64_t)b * k * 4);
+ }
+ 
+ static bool ergo_rows(ergo_session *s, uint32_t op, uint32_t rows, uint32_t dim, ds4_gpu_tensor *out,
+@@ -1204,8 +1204,7 @@ static bool ergo_rows(ergo_session *s, uint32_t op, uint32_t rows, uint32_t dim,
+ 
+ static bool ergo_shared(ergo_session *s, ergo_layer *l, unsigned b, unsigned width, bool moe) {
+     unsigned d = DS4_N_EMBD;
+-    if (!ds4_gpu_ergo_project(s->mid, l->w[E_UP], s->norm, l->wtype[E_UP], d, width, b) ||
+-        !ergo_rows(s, ERGO_RELU2, b, width, s->mid, NULL, s->mid, NULL, NULL, NULL, 0, 0) ||
++    if (!ds4_gpu_ergo_project_relu2(s->mid, l->w[E_UP], s->norm, l->wtype[E_UP], d, width, b) ||
+         !ds4_gpu_ergo_project(s->branch, l->w[E_DOWN], s->mid, l->wtype[E_DOWN], width, d, b))
+         return false;
+     return !moe ||
+@@ -1353,8 +1352,7 @@ static bool ergo_expert(ergo_session *s, ergo_layer *l, unsigned expert, unsigne
+     bool ok = map &&
+               (direct_norm ||
+                ergo_rows(s, ERGO_GATHER, rows, d, s->expert_x, NULL, s->norm, NULL, NULL, map, 0, 0)) &&
+-              ds4_gpu_ergo_project(s->mid, weights->up, ex_in, l->up_type, d, inter, rows) &&
+-              ergo_rows(s, ERGO_RELU2, rows, inter, s->mid, NULL, s->mid, NULL, NULL, NULL, 0, 0) &&
++              ds4_gpu_ergo_project_relu2(s->mid, weights->up, ex_in, l->up_type, d, inter, rows) &&
+               ds4_gpu_ergo_project(s->expert_y, weights->down, s->mid, l->down_type, inter, d, rows) &&
+               ergo_rows(s, ERGO_ROUTE, rows, d, s->routes, NULL, s->expert_y, l->w[E_EXPN], s->prob, map,
+                         expert, 0);
+@@ -1798,7 +1796,12 @@ static bool ergo_forward(ds4_session *session, const int *ids, unsigned b, unsig
+         } else {
+             if (!ds4_gpu_ergo_project(s->scores, l->w[E_ROUTER], s->norm, DS4_TENSOR_BF16, d, l->n_experts,
+                                       b) ||
+-                !ergo_fence() || !ergo_moe(s, il, b, staged, prefetch))
++#if defined(__APPLE__) || defined(DS4_ROCM_BUILD)
++                !ergo_fence() ||
++#else
++                (staged && !ergo_fence()) ||
++#endif
++                !ergo_moe(s, il, b, staged, prefetch))
+                 goto done;
+         }
+         if (!ergo_rows(s, ERGO_MIX, b, d, s->state, s->state, s->branch, l->w[E_FP], l->w[E_FR], NULL, 0, 0))
+diff --git a/metal/ergo.metal b/metal/ergo.metal
+index f061dcd..c444ab7 100644
+--- a/metal/ergo.metal
++++ b/metal/ergo.metal
+@@ -236,7 +236,17 @@ ERGO_INLINE void ergo_dot(ERGO_DEVICE float *out, ERGO_DEVICE const unsigned cha
+ }
+ 
+ #ifndef __METAL_VERSION__
+-template <unsigned TYPE, unsigned T>
++ERGO_INLINE float ergo_bf_inline(float x) {
++    unsigned int bits = __float_as_uint(x);
++    return __uint_as_float((bits + 0x7fffu + ((bits >> 16) & 1u)) & 0xffff0000u);
++}
++
++ERGO_INLINE float ergo_bf_relu2(float v) {
++    float a = fmaxf(ergo_bf_inline(v), 0.f);
++    return ergo_bf_inline(a * a);
++}
++
++template <unsigned TYPE, unsigned T, bool RELU2 = false>
+ ERGO_INLINE void ergo_dot_cuda(float *out, const unsigned char *row, const float *x, unsigned width,
+                                unsigned rows, unsigned lane, const uint32_t *s_grid_lo,
+                                const uint32_t *s_grid_hi) {
+@@ -356,8 +366,11 @@ ERGO_INLINE void ergo_dot_cuda(float *out, const unsigned char *row, const float
+     }
+     for (unsigned t = 0; t < T; t++) {
+         float value = ergo_dot_reduce(sum[t]);
+-        if (!lane)
++        if (!lane) {
++            if (RELU2)
++                value = ergo_bf_relu2(value);
+             out[(size_t)t * rows] = value;
++        }
+     }
+ }
+ #endif
+@@ -409,6 +422,17 @@ static __global__ void kernel_ergo_project_t(float *out, const unsigned char *we
+                                x + (size_t)blockIdx.y * width, width, rows, lane,
+                                ergo_iq2_shmem<TYPE>::lo(smem), ergo_iq2_shmem<TYPE>::hi(smem));
+ }
++template <unsigned TYPE, bool RELU2>
++static __global__ void kernel_ergo_project_t_act(float *out, const unsigned char *weight, const float *x,
++                                                 unsigned width, unsigned rows, unsigned stride) {
++    __shared__ typename ergo_iq2_shmem<TYPE>::storage_t smem;
++    ergo_iq2_shmem<TYPE>::load(smem);
++    unsigned lane = threadIdx.x % 32, row = blockIdx.x * 8 + threadIdx.x / 32;
++    if (row < rows)
++        ergo_dot_cuda<TYPE, 1, RELU2>(out + (size_t)blockIdx.y * rows + row, weight + (size_t)row * stride,
++                                      x + (size_t)blockIdx.y * width, width, rows, lane,
++                                      ergo_iq2_shmem<TYPE>::lo(smem), ergo_iq2_shmem<TYPE>::hi(smem));
++}
+ #ifndef __HIPCC__
+ template <unsigned TYPE>
+ static __global__ void kernel_ergo_project4_t(float *out, const unsigned char *weight, const float *x,
+@@ -476,6 +500,175 @@ static __global__ void ergo_tiled_projection(float *out, const unsigned char *we
+         }
+     }
+ }
++
++ERGO_INLINE float ergo_iq2_step(const unsigned char *rp, unsigned sub, unsigned entry,
++                                const uint32_t *s_grid_lo, const uint32_t *s_grid_hi,
++                                float4 x0, float4 x1) {
++    const unsigned short *q = (const unsigned short *)(rp + 2 + 8 * sub);
++    unsigned fields = q[2] | ((unsigned)q[3] << 16);
++    unsigned signs = ergo_iq2_signs((fields >> (7 * entry)) & 127u);
++    unsigned gi = rp[2 + 8 * sub + entry];
++    uint32_t lo = s_grid_lo[gi];
++    uint32_t hi = s_grid_hi[gi];
++    float v0 = (float)(lo & 255u);         if (signs & 1u)   v0 = -v0;
++    float v1 = (float)((lo >> 8) & 255u);  if (signs & 2u)   v1 = -v1;
++    float v2 = (float)((lo >> 16) & 255u); if (signs & 4u)   v2 = -v2;
++    float v3 = (float)((lo >> 24) & 255u); if (signs & 8u)   v3 = -v3;
++    float v4 = (float)(hi & 255u);         if (signs & 16u)  v4 = -v4;
++    float v5 = (float)((hi >> 8) & 255u);  if (signs & 32u)  v5 = -v5;
++    float v6 = (float)((hi >> 16) & 255u); if (signs & 64u)  v6 = -v6;
++    float v7 = (float)((hi >> 24) & 255u); if (signs & 128u) v7 = -v7;
++    float d = ERGO_HALF(*(const unsigned short *)rp) * (0.5f + (float)(fields >> 28)) * 0.25f;
++    float partial = v0 * x0.x + v1 * x0.y + v2 * x0.z + v3 * x0.w +
++                    v4 * x1.x + v5 * x1.y + v6 * x1.z + v7 * x1.w;
++    return partial * d;
++}
++
++ERGO_INLINE float ergo_q4k_step(const unsigned char *rp, unsigned j, unsigned qbase, unsigned shift,
++                                float4 x0, float4 x1) {
++    const unsigned char *sc_ptr = rp + 4;
++    unsigned sc = j < 4 ? (sc_ptr[j] & 63u) : ((sc_ptr[j + 4] & 0xFu) | ((sc_ptr[j - 4] >> 6) << 4));
++    unsigned mn =
++        j < 4 ? (sc_ptr[j + 4] & 63u) : ((unsigned)(sc_ptr[j + 4] >> 4) | ((unsigned)(sc_ptr[j] >> 6) << 4));
++    float scale = ERGO_HALF(*(const unsigned short *)rp) * (float)sc;
++    float minval = ERGO_HALF(*(const unsigned short *)(rp + 2)) * (float)mn;
++    float v0 = scale * (float)((rp[qbase + 0] >> shift) & 15u) - minval;
++    float v1 = scale * (float)((rp[qbase + 1] >> shift) & 15u) - minval;
++    float v2 = scale * (float)((rp[qbase + 2] >> shift) & 15u) - minval;
++    float v3 = scale * (float)((rp[qbase + 3] >> shift) & 15u) - minval;
++    float v4 = scale * (float)((rp[qbase + 4] >> shift) & 15u) - minval;
++    float v5 = scale * (float)((rp[qbase + 5] >> shift) & 15u) - minval;
++    float v6 = scale * (float)((rp[qbase + 6] >> shift) & 15u) - minval;
++    float v7 = scale * (float)((rp[qbase + 7] >> shift) & 15u) - minval;
++    return v0 * x0.x + v1 * x0.y + v2 * x0.z + v3 * x0.w +
++           v4 * x1.x + v5 * x1.y + v6 * x1.z + v7 * x1.w;
++}
++
++ERGO_INLINE float ergo_q8_step(const unsigned char *rp, unsigned blk, unsigned sub,
++                               float4 x0, float4 x1) {
++    const unsigned char *b = rp + blk * 34u;
++    float d = ERGO_HALF(*(const unsigned short *)b);
++    const unsigned short *wp = (const unsigned short *)(b + 2u + sub * 8u);
++    unsigned short u0 = wp[0], u1 = wp[1], u2 = wp[2], u3 = wp[3];
++    float w0 = (float)(signed char)(u0 & 0xffu);
++    float w1 = (float)(signed char)(u0 >> 8);
++    float w2 = (float)(signed char)(u1 & 0xffu);
++    float w3 = (float)(signed char)(u1 >> 8);
++    float w4 = (float)(signed char)(u2 & 0xffu);
++    float w5 = (float)(signed char)(u2 >> 8);
++    float w6 = (float)(signed char)(u3 & 0xffu);
++    float w7 = (float)(signed char)(u3 >> 8);
++    float partial = w0 * x0.x + w1 * x0.y + w2 * x0.z + w3 * x0.w +
++                    w4 * x1.x + w5 * x1.y + w6 * x1.z + w7 * x1.w;
++    return d * partial;
++}
++
++ERGO_INLINE float ergo_q2k_step(const unsigned char *rp, unsigned group, unsigned q, unsigned shift,
++                                float4 x0, float4 x1) {
++    float scale = ERGO_HALF(*(const unsigned short *)(rp + 80)) * (rp[group] & 15);
++    float minval = ERGO_HALF(*(const unsigned short *)(rp + 82)) * (rp[group] >> 4);
++    float v0 = scale * (float)((rp[q + 0] >> shift) & 3u) - minval;
++    float v1 = scale * (float)((rp[q + 1] >> shift) & 3u) - minval;
++    float v2 = scale * (float)((rp[q + 2] >> shift) & 3u) - minval;
++    float v3 = scale * (float)((rp[q + 3] >> shift) & 3u) - minval;
++    float v4 = scale * (float)((rp[q + 4] >> shift) & 3u) - minval;
++    float v5 = scale * (float)((rp[q + 5] >> shift) & 3u) - minval;
++    float v6 = scale * (float)((rp[q + 6] >> shift) & 3u) - minval;
++    float v7 = scale * (float)((rp[q + 7] >> shift) & 3u) - minval;
++    return v0 * x0.x + v1 * x0.y + v2 * x0.z + v3 * x0.w +
++           v4 * x1.x + v5 * x1.y + v6 * x1.z + v7 * x1.w;
++}
++
++template <unsigned TYPE, bool RELU2>
++static __global__ void kernel_ergo_project_b1_4r(float *out, const unsigned char *weight, const float *x,
++                                                 unsigned width, unsigned rows, unsigned stride) {
++    __shared__ typename ergo_iq2_shmem<TYPE>::storage_t smem;
++    ergo_iq2_shmem<TYPE>::load(smem);
++    unsigned warp = threadIdx.x >> 5;
++    unsigned lane = threadIdx.x & 31u;
++    unsigned row0 = blockIdx.x * 32u + warp * 4u;
++    if (row0 >= rows)
++        return;
++    const unsigned char *r0 = weight + (size_t)row0 * stride;
++    const unsigned char *r1 = r0 + stride;
++    const unsigned char *r2 = r1 + stride;
++    const unsigned char *r3 = r2 + stride;
++    float sum0 = 0.f, sum1 = 0.f, sum2 = 0.f, sum3 = 0.f;
++    if (TYPE == 16) {
++        const uint32_t *s_grid_lo = ergo_iq2_shmem<TYPE>::lo(smem);
++        const uint32_t *s_grid_hi = ergo_iq2_shmem<TYPE>::hi(smem);
++        unsigned sub = lane >> 2, entry = lane & 3u;
++        for (unsigned base = 0; base < width; base += 256u, r0 += 66, r1 += 66, r2 += 66, r3 += 66) {
++            const float *xp = x + base + lane * 8u;
++            float4 x0 = reinterpret_cast<const float4 *>(xp)[0];
++            float4 x1 = reinterpret_cast<const float4 *>(xp)[1];
++            sum0 += ergo_iq2_step(r0, sub, entry, s_grid_lo, s_grid_hi, x0, x1);
++            sum1 += ergo_iq2_step(r1, sub, entry, s_grid_lo, s_grid_hi, x0, x1);
++            sum2 += ergo_iq2_step(r2, sub, entry, s_grid_lo, s_grid_hi, x0, x1);
++            sum3 += ergo_iq2_step(r3, sub, entry, s_grid_lo, s_grid_hi, x0, x1);
++        }
++    } else if (TYPE == 12) {
++        unsigned j = lane >> 2, l0 = (lane & 3u) * 8u;
++        unsigned qbase = 16 + (j >> 1) * 32 + l0, shift = (j & 1u) * 4u;
++        for (unsigned base = 0; base < width; base += 256u, r0 += 144, r1 += 144, r2 += 144, r3 += 144) {
++            const float *xp = x + base + lane * 8u;
++            float4 x0 = reinterpret_cast<const float4 *>(xp)[0];
++            float4 x1 = reinterpret_cast<const float4 *>(xp)[1];
++            sum0 += ergo_q4k_step(r0, j, qbase, shift, x0, x1);
++            sum1 += ergo_q4k_step(r1, j, qbase, shift, x0, x1);
++            sum2 += ergo_q4k_step(r2, j, qbase, shift, x0, x1);
++            sum3 += ergo_q4k_step(r3, j, qbase, shift, x0, x1);
++        }
++    } else if (TYPE == 8) {
++        unsigned base = 0;
++        unsigned blk = lane >> 2, sub = lane & 3u;
++        for (; base + 256u <= width; base += 256u, r0 += 8u * 34u, r1 += 8u * 34u, r2 += 8u * 34u, r3 += 8u * 34u) {
++            const float *xp = x + base + lane * 8u;
++            float4 x0 = reinterpret_cast<const float4 *>(xp)[0];
++            float4 x1 = reinterpret_cast<const float4 *>(xp)[1];
++            sum0 += ergo_q8_step(r0, blk, sub, x0, x1);
++            sum1 += ergo_q8_step(r1, blk, sub, x0, x1);
++            sum2 += ergo_q8_step(r2, blk, sub, x0, x1);
++            sum3 += ergo_q8_step(r3, blk, sub, x0, x1);
++        }
++        for (; base < width; base += 32u, r0 += 34u, r1 += 34u, r2 += 34u, r3 += 34u) {
++            float xv = x[base + lane];
++            sum0 += ERGO_HALF(*(const unsigned short *)r0) * (float)(signed char)r0[2u + lane] * xv;
++            sum1 += ERGO_HALF(*(const unsigned short *)r1) * (float)(signed char)r1[2u + lane] * xv;
++            sum2 += ERGO_HALF(*(const unsigned short *)r2) * (float)(signed char)r2[2u + lane] * xv;
++            sum3 += ERGO_HALF(*(const unsigned short *)r3) * (float)(signed char)r3[2u + lane] * xv;
++        }
++    } else {
++        unsigned group = lane >> 1, offset = (lane & 1u) * 8u;
++        unsigned q = 16 + 32 * (group >> 3) + 16 * (group & 1u) + offset;
++        unsigned shift = 2u * ((group >> 1) & 3u);
++        for (unsigned base = 0; base < width; base += 256u, r0 += 84, r1 += 84, r2 += 84, r3 += 84) {
++            const float *xp = x + base + lane * 8u;
++            float4 x0 = reinterpret_cast<const float4 *>(xp)[0];
++            float4 x1 = reinterpret_cast<const float4 *>(xp)[1];
++            sum0 += ergo_q2k_step(r0, group, q, shift, x0, x1);
++            sum1 += ergo_q2k_step(r1, group, q, shift, x0, x1);
++            sum2 += ergo_q2k_step(r2, group, q, shift, x0, x1);
++            sum3 += ergo_q2k_step(r3, group, q, shift, x0, x1);
++        }
++    }
++    float v0 = ergo_dot_reduce(sum0);
++    float v1 = ergo_dot_reduce(sum1);
++    float v2 = ergo_dot_reduce(sum2);
++    float v3 = ergo_dot_reduce(sum3);
++    if (!lane) {
++        if (RELU2) {
++            v0 = ergo_bf_relu2(v0);
++            v1 = ergo_bf_relu2(v1);
++            v2 = ergo_bf_relu2(v2);
++            v3 = ergo_bf_relu2(v3);
++        }
++        out[row0 + 0] = v0;
++        out[row0 + 1] = v1;
++        out[row0 + 2] = v2;
++        out[row0 + 3] = v3;
++    }
++}
+ #endif
+ #undef ERGO_DEVICE
+ #undef ERGO_SHARED
+-- 
+2.47.3
+
