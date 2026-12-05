@@ -4,10 +4,12 @@
 from __future__ import annotations
 
 import hashlib
+import json
 import math
 import os
 import subprocess
 import sys
+import types
 from pathlib import Path
 
 import numpy as np
@@ -22,6 +24,7 @@ from convert_gguf_for_llamacpp import (
     GGUF_TYPE_FLOAT32,
     GGUF_TYPE_INT32,
     GGUF_TYPE_STRING,
+    GGUF_TYPE_UINT16,
     GGUF_TYPE_UINT32,
     GGUFValue,
     TensorInfo,
@@ -212,12 +215,8 @@ def test_convert_gguf_dry_run_does_not_write(tmp_path: Path) -> None:
     assert stats.expert_count_converted is True
 
 
-def test_convert_gguf_e2e_llama_cli_generation(tmp_path: Path) -> None:
-    """Build a tiny valid 3-layer ds4 Ergo GGUF, convert it, and run llama-cli forward + generation."""
-    llama_cli = Path("/tmp/llama-cpp-ergo/build/bin/llama-cli")
-    if not llama_cli.is_file():
-        pytest.skip(f"llama-cli not built at {llama_cli}")
-
+def _build_e2e_ds4_gguf(in_path: Path) -> int:
+    """Build a valid 3-layer [0, 8, 12] synthetic ds4 Ergo GGUF and return total tensor payload bytes."""
     n_layers = 3
     n_dense = 1
     n_embd = 64
@@ -325,9 +324,19 @@ def test_convert_gguf_e2e_llama_cli_generation(tmp_path: Path) -> None:
         payload_chunks.append(padded)
         offset += aligned_nbytes
 
+    in_path.write_bytes(build_gguf_header_bytes(kv_list, tensors, DEFAULT_ALIGNMENT) + b"".join(payload_chunks))
+    return offset
+
+
+def test_convert_gguf_e2e_llama_cli_generation(tmp_path: Path) -> None:
+    """Build a tiny valid 3-layer ds4 Ergo GGUF, convert it, and run llama-cli forward + generation."""
+    llama_cli = Path("/tmp/llama-cpp-ergo/build/bin/llama-cli")
+    if not llama_cli.is_file():
+        pytest.skip(f"llama-cli not built at {llama_cli}")
+
     in_path = tmp_path / "ds4_e2e.gguf"
     out_path = tmp_path / "llamacpp_e2e.gguf"
-    in_path.write_bytes(build_gguf_header_bytes(kv_list, tensors, DEFAULT_ALIGNMENT) + b"".join(payload_chunks))
+    _build_e2e_ds4_gguf(in_path)
 
     stats = convert_gguf_for_llamacpp(in_path, out_path)
     assert stats.expert_count_converted is True
@@ -362,3 +371,244 @@ def test_convert_gguf_e2e_llama_cli_generation(tmp_path: Path) -> None:
         timeout=60,
     )
     assert proc.returncode == 0, f"llama-cli failed (rc={proc.returncode}):\nSTDOUT:\n{proc.stdout}\nSTDERR:\n{proc.stderr}"
+
+
+def test_convert_gguf_split_plan_and_only_shard_streaming(tmp_path: Path) -> None:
+    """Verify --plan-shards, --only-shard, shard KV metadata, alignment, and cross-shard F32 fusion."""
+    in_path = tmp_path / "ds4_compact.gguf"
+    _, per_tensor_in = _build_synthetic_ds4_gguf(in_path, n_layers=3)
+    out_prefix = tmp_path / "split_out" / "ergo"
+    script_path = Path(__file__).resolve().parent / "convert_gguf_for_llamacpp.py"
+
+    # 1. --plan-shards writes nothing and returns exact shard plan JSON
+    plan_proc = subprocess.run(
+        [
+            sys.executable,
+            str(script_path),
+            "--input",
+            str(in_path),
+            "--output",
+            str(out_prefix),
+            "--split-max-bytes",
+            "4096",
+            "--plan-shards",
+        ],
+        capture_output=True,
+        text=True,
+        check=True,
+    )
+    plan = json.loads(plan_proc.stdout)
+    n_shards = plan["total_shards"]
+    assert n_shards >= 3
+    assert plan["total_tensors"] == 18
+    assert not out_prefix.parent.exists()
+
+    # 2. --only-shard writes ONLY the requested shard and emits JSON summary
+    for shard_idx in range(1, n_shards + 1):
+        flag = "--only-shard" if shard_idx % 2 == 1 else "--shard-index"
+        shard_proc = subprocess.run(
+            [
+                sys.executable,
+                str(script_path),
+                "--input",
+                str(in_path),
+                "--output",
+                str(out_prefix),
+                "--split-max-bytes",
+                "4096",
+                flag,
+                str(shard_idx),
+                "--chunk-bytes",
+                "512",
+            ],
+            capture_output=True,
+            text=True,
+            check=True,
+        )
+        summary = json.loads(shard_proc.stdout)
+        shard_file = Path(summary["out_path"])
+        assert summary["shard_idx"] == shard_idx
+        assert summary["total_shards"] == n_shards
+        assert summary["n_tensors"] == plan["shards"][shard_idx - 1]["n_tensors"]
+        assert summary["bytes"] == plan["shards"][shard_idx - 1]["bytes"]
+        assert shard_file.stat().st_size == summary["bytes"]
+
+    # Verify all shard files exist and inspect headers/payloads
+    out_by_name: dict[str, tuple[Path, TensorInfo, int]] = {}
+    for shard_idx in range(1, n_shards + 1):
+        shard_file = Path(plan["shards"][shard_idx - 1]["out_path"])
+        with shard_file.open("rb") as f_s:
+            s_kv, s_tensors, s_align, s_data_offset = read_gguf_header(f_s)
+        assert s_align == DEFAULT_ALIGNMENT
+        assert s_data_offset % DEFAULT_ALIGNMENT == 0
+        kv_map = dict(s_kv)
+        assert kv_map["split.no"].vtype == GGUF_TYPE_UINT16
+        assert kv_map["split.no"].value == shard_idx - 1
+        assert kv_map["split.count"].vtype == GGUF_TYPE_UINT16
+        assert kv_map["split.count"].value == n_shards
+        assert kv_map["split.tensors.count"].vtype == GGUF_TYPE_INT32
+        assert kv_map["split.tensors.count"].value == 18
+        if shard_idx == 1:
+            assert "general.architecture" in kv_map
+            assert "ergo.expert_count" in kv_map
+        else:
+            assert set(kv_map.keys()) == {"general.alignment", "split.no", "split.count", "split.tensors.count"}
+            assert kv_map["general.alignment"].vtype == GGUF_TYPE_UINT32
+            assert kv_map["general.alignment"].value == DEFAULT_ALIGNMENT
+
+        assert s_tensors[0].offset == 0
+        for t in s_tensors:
+            assert t.offset % DEFAULT_ALIGNMENT == 0
+            out_by_name[t.name] = (shard_file, t, s_data_offset)
+
+    # Verify cross-shard F32 pre-fusion
+    for bid in (0, 1):
+        exp_attn_norm, exp_attn_resid = compute_residual_gate_fusion(
+            per_tensor_in[f"blk.{bid}.post_attn_norm.weight"],
+            per_tensor_in[f"blk.{bid}.attn_residual.weight"],
+        )
+        p_an, t_an, off_an = out_by_name[f"blk.{bid}.post_attention_norm.weight"]
+        p_ar, t_ar, off_ar = out_by_name[f"blk.{bid}.attn_resid_scale.weight"]
+        with p_an.open("rb") as f_an, p_ar.open("rb") as f_ar:
+            f_an.seek(off_an + t_an.offset)
+            assert f_an.read(len(exp_attn_norm)) == exp_attn_norm
+            f_ar.seek(off_ar + t_ar.offset)
+            assert f_ar.read(len(exp_attn_resid)) == exp_attn_resid
+
+
+def test_convert_gguf_tokenizer_model_sentencepiece(tmp_path: Path, monkeypatch: pytest.MonkeyPatch) -> None:
+    """Verify --tokenizer-model reads SentencePiece ModelProto and populates llama.cpp vocab KVs."""
+    fake_sp_pkg = types.ModuleType("sentencepiece")
+    fake_pb2 = types.ModuleType("sentencepiece.sentencepiece_model_pb2")
+
+    class _FakePiece:
+        def __init__(self, piece: str, score: float, ptype: int) -> None:
+            self.piece = piece
+            self.score = score
+            self.type = ptype
+
+    class _FakeNormSpec:
+        add_dummy_prefix = True
+
+    class _FakeModelProto:
+        def __init__(self) -> None:
+            self.pieces = [
+                _FakePiece("<unk>", 0.0, 2),
+                _FakePiece("<s>", 0.0, 3),
+                _FakePiece("▁hello", -1.5, 1),
+            ]
+            self.normalizer_spec = _FakeNormSpec()
+
+        def ParseFromString(self, data: bytes) -> None:
+            assert data == b"fake-spm-bytes"
+
+    fake_pb2.ModelProto = _FakeModelProto  # type: ignore[attr-defined]
+    fake_sp_pkg.sentencepiece_model_pb2 = fake_pb2  # type: ignore[attr-defined]
+    monkeypatch.setitem(sys.modules, "sentencepiece", fake_sp_pkg)
+    monkeypatch.setitem(sys.modules, "sentencepiece.sentencepiece_model_pb2", fake_pb2)
+
+    in_path = tmp_path / "ds4_compact.gguf"
+    out_path = tmp_path / "llamacpp_spm.gguf"
+    spm_path = tmp_path / "tokenizer.model"
+    spm_path.write_bytes(b"fake-spm-bytes")
+    _build_synthetic_ds4_gguf(in_path, n_layers=3)
+
+    convert_gguf_for_llamacpp(in_path, out_path, tokenizer_model=spm_path)
+    with out_path.open("rb") as f_out:
+        kv_list, _, _, _ = read_gguf_header(f_out)
+    kv_map = dict(kv_list)
+    assert kv_map["tokenizer.ggml.model"].value == "llama"
+    assert kv_map["tokenizer.ggml.tokens"].value == ["<unk>", "<s>", "▁hello"]
+    assert kv_map["tokenizer.ggml.scores"].value == pytest.approx([0.0, 0.0, -1.5])
+    assert kv_map["tokenizer.ggml.token_type"].value == [2, 3, 1]
+    assert kv_map["tokenizer.ggml.add_space_prefix"].value is True
+
+
+def test_convert_gguf_split_e2e_llama_cli_and_merge(tmp_path: Path) -> None:
+    """Convert 3-layer [0, 8, 12] Ergo GGUF into 3 shards, run llama-cli directly, then merge & run again."""
+    llama_cli = Path("/tmp/llama-cpp-ergo/build/bin/llama-cli")
+    llama_split = Path("/tmp/llama-cpp-ergo/build/bin/llama-gguf-split")
+    if not llama_cli.is_file() or not llama_split.is_file():
+        pytest.skip("llama-cli or llama-gguf-split not built")
+
+    in_path = tmp_path / "ds4_e2e.gguf"
+    total_payload = _build_e2e_ds4_gguf(in_path)
+
+    # Choose max_shard_bytes so the greedy partition produces exactly 3 shards
+    # (binary-search or pick ~42% of total_payload; verify 3 shards).
+    target_max_bytes = align_up(int(total_payload * 0.42), DEFAULT_ALIGNMENT)
+    out_prefix = tmp_path / "ergo_split"
+    stats = convert_gguf_for_llamacpp(
+        in_path,
+        out_prefix,
+        split_max_bytes=target_max_bytes,
+    )
+    assert len(stats.shards) == 3, f"Expected 3 shards, got {len(stats.shards)}: {stats.shards}"
+
+    shard1 = Path(stats.shards[0].out_path)
+    assert shard1.name == "ergo_split-00001-of-00003.gguf"
+    for s in stats.shards:
+        assert Path(s.out_path).is_file()
+
+    # 1. Load multi-shard split Ergo GGUF directly with llama-cli
+    cli_proc = subprocess.run(
+        [
+            str(llama_cli),
+            "-m",
+            str(shard1),
+            "-p",
+            "a",
+            "-n",
+            "4",
+            "--no-display-prompt",
+            "--single-turn",
+            "-c",
+            "64",
+            "--simple-io",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert cli_proc.returncode == 0, (
+        f"llama-cli failed on split GGUF (rc={cli_proc.returncode}):\n"
+        f"STDOUT:\n{cli_proc.stdout}\nSTDERR:\n{cli_proc.stderr}"
+    )
+
+    # 2. Merge shards using llama-gguf-split --merge and load merged GGUF with llama-cli
+    merged_path = tmp_path / "ergo_merged.gguf"
+    merge_proc = subprocess.run(
+        [str(llama_split), "--merge", str(shard1), str(merged_path)],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert merge_proc.returncode == 0, (
+        f"llama-gguf-split --merge failed (rc={merge_proc.returncode}):\n"
+        f"STDOUT:\n{merge_proc.stdout}\nSTDERR:\n{merge_proc.stderr}"
+    )
+    assert merged_path.is_file()
+
+    merged_cli_proc = subprocess.run(
+        [
+            str(llama_cli),
+            "-m",
+            str(merged_path),
+            "-p",
+            "a",
+            "-n",
+            "4",
+            "--no-display-prompt",
+            "--single-turn",
+            "-c",
+            "64",
+            "--simple-io",
+        ],
+        capture_output=True,
+        text=True,
+        timeout=60,
+    )
+    assert merged_cli_proc.returncode == 0, (
+        f"llama-cli failed on merged GGUF (rc={merged_cli_proc.returncode}):\n"
+        f"STDOUT:\n{merged_cli_proc.stdout}\nSTDERR:\n{merged_cli_proc.stderr}"
+    )

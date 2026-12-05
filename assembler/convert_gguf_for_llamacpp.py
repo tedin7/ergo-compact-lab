@@ -9,12 +9,14 @@ chunks, preserving 32-byte (or general.alignment) GGUF data alignment.
 from __future__ import annotations
 
 import argparse
+import hashlib
 import io
+import json
 import math
 import os
 import re
 import struct
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 from typing import Any, BinaryIO, Dict, List, Optional, Tuple
 
@@ -104,6 +106,44 @@ class TensorInfo:
 
 
 @dataclass
+class ShardPlan:
+    """Metadata and byte accounting for a single output GGUF shard."""
+
+    shard_idx: int  # 1-based
+    total_shards: int
+    out_path: str
+    n_tensors: int
+    header_bytes: int
+    payload_bytes: int
+    bytes: int
+
+
+@dataclass
+class ShardedConversionPlan:
+    """Complete plan for llama-gguf-split compatible sharded GGUF conversion."""
+
+    kv_in: int
+    kv_out: int
+    tensors_total: int
+    tensors_renamed: int
+    tensors_prefused: int
+    expert_count_converted: bool
+    added_keys: List[str]
+    in_data_offset: int
+    data_bytes: int
+    alignment: int
+    new_kv: List[Tuple[str, GGUFValue]]
+    tensors: List[TensorInfo]
+    new_tensors: List[TensorInfo]
+    spans: List[Tuple[int, int]]
+    shard_plans: List[ShardPlan]
+    shard_headers: List[bytes]
+    shard_tensor_lists: List[List[int]]
+    residual_pairs: Dict[Tuple[int, str], Tuple[TensorInfo, TensorInfo]]
+    tensor_to_residual_pair: Dict[int, Tuple[int, str]]
+
+
+@dataclass
 class ConversionStats:
     """Summary of header transformations applied during conversion."""
 
@@ -117,6 +157,7 @@ class ConversionStats:
     in_data_offset: int
     out_data_offset: int
     data_bytes: int
+    shards: List[ShardPlan] = field(default_factory=list)
 
 
 def align_up(value: int, alignment: int) -> int:
@@ -349,16 +390,12 @@ def compute_residual_gate_fusion(norm_bytes: bytes, w_bytes: bytes) -> Tuple[byt
     return fused_norm, fused_resid
 
 
-def _collect_residual_gate_patches(
-    f_in: BinaryIO,
+def _index_residual_gate_pairs(
     tensors: List[TensorInfo],
-    in_data_offset: int,
-    *,
-    read_payload: bool = True,
-) -> Tuple[List[Tuple[int, bytes]], int]:
-    """Identify paired residual-gate F32 tensors and precompute fused F32 payloads."""
-    groups: Dict[Tuple[int, str], Dict[str, TensorInfo]] = {}
-    for t in tensors:
+) -> Tuple[Dict[Tuple[int, str], Tuple[TensorInfo, TensorInfo]], Dict[int, Tuple[int, str]], int]:
+    """Validate paired residual-gate F32 tensors from header metadata without reading payloads."""
+    groups: Dict[Tuple[int, str], Dict[str, Tuple[int, TensorInfo]]] = {}
+    for t_idx, t in enumerate(tensors):
         m = _RESIDUAL_PAIR_RE.match(t.name)
         if not m:
             continue
@@ -370,15 +407,17 @@ def _collect_residual_gate_patches(
         else:
             branch = "ffn"
             role = "norm" if kind == "post_ffn_norm" else "residual"
-        groups.setdefault((bid, branch), {})[role] = t
+        groups.setdefault((bid, branch), {})[role] = (t_idx, t)
 
-    patches: List[Tuple[int, bytes]] = []
+    pairs: Dict[Tuple[int, str], Tuple[TensorInfo, TensorInfo]] = {}
+    tensor_to_pair: Dict[int, Tuple[int, str]] = {}
     prefused_count = 0
-    for (bid, branch), pair in sorted(groups.items()):
+    for key, pair in sorted(groups.items()):
+        bid, branch = key
         if len(pair) != 2:
             raise ValueError(f"Unpaired residual gate tensor(s) in blk.{bid}.{branch}: {sorted(pair)}")
-        t_norm = pair["norm"]
-        t_resid = pair["residual"]
+        idx_norm, t_norm = pair["norm"]
+        idx_resid, t_resid = pair["residual"]
         if t_norm.ggml_type != GGML_TYPE_F32 or t_resid.ggml_type != GGML_TYPE_F32:
             raise ValueError(
                 f"Residual gate tensors in blk.{bid}.{branch} must be F32 (got {t_norm.ggml_type}, {t_resid.ggml_type})"
@@ -389,18 +428,51 @@ def _collect_residual_gate_patches(
             raise ValueError(
                 f"Mismatched residual gate sizes in blk.{bid}.{branch}: {n_elem_norm} vs {n_elem_resid}"
             )
+        pairs[key] = (t_norm, t_resid)
+        tensor_to_pair[idx_norm] = key
+        tensor_to_pair[idx_resid] = key
         prefused_count += 2
-        if read_payload:
-            nbytes = n_elem_norm * 4
-            f_in.seek(in_data_offset + t_norm.offset)
-            norm_bytes = _read_exact(f_in, nbytes)
-            f_in.seek(in_data_offset + t_resid.offset)
-            resid_bytes = _read_exact(f_in, nbytes)
-            fused_norm, fused_resid = compute_residual_gate_fusion(norm_bytes, resid_bytes)
-            patches.append((t_norm.offset, fused_norm))
-            patches.append((t_resid.offset, fused_resid))
 
-    patches.sort(key=lambda item: item[0])
+    return pairs, tensor_to_pair, prefused_count
+
+
+def _compute_residual_patches_for_keys(
+    f_in: BinaryIO,
+    in_data_offset: int,
+    pairs: Dict[Tuple[int, str], Tuple[TensorInfo, TensorInfo]],
+    keys: List[Tuple[int, str]],
+) -> Dict[int, bytes]:
+    """Read and pre-fuse ONLY the requested residual-gate pairs from f_in."""
+    patches_by_offset: Dict[int, bytes] = {}
+    for key in keys:
+        t_norm, t_resid = pairs[key]
+        n_elem = math.prod(t_norm.dims) if t_norm.dims else 1
+        nbytes = n_elem * 4
+        f_in.seek(in_data_offset + t_norm.offset)
+        norm_bytes = _read_exact(f_in, nbytes)
+        f_in.seek(in_data_offset + t_resid.offset)
+        resid_bytes = _read_exact(f_in, nbytes)
+        fused_norm, fused_resid = compute_residual_gate_fusion(norm_bytes, resid_bytes)
+        patches_by_offset[t_norm.offset] = fused_norm
+        patches_by_offset[t_resid.offset] = fused_resid
+    return patches_by_offset
+
+
+def _collect_residual_gate_patches(
+    f_in: BinaryIO,
+    tensors: List[TensorInfo],
+    in_data_offset: int,
+    *,
+    read_payload: bool = True,
+) -> Tuple[List[Tuple[int, bytes]], int]:
+    """Identify paired residual-gate F32 tensors and precompute fused F32 payloads."""
+    pairs, _, prefused_count = _index_residual_gate_pairs(tensors)
+    patches: List[Tuple[int, bytes]] = []
+    if read_payload and pairs:
+        patches_by_offset = _compute_residual_patches_for_keys(
+            f_in, in_data_offset, pairs, list(pairs.keys())
+        )
+        patches = sorted(patches_by_offset.items(), key=lambda item: item[0])
     return patches, prefused_count
 
 
@@ -465,80 +537,427 @@ def build_gguf_header_bytes(
     return buf.getvalue()
 
 
-def convert_gguf_for_llamacpp(
-    input_path: Path | str,
+def format_split_path(output_prefix: Path | str, shard_idx_1based: int, total_shards: int) -> Path:
+    """Format a llama-gguf-split compatible shard path: <prefix>-00001-of-0000N.gguf."""
+    return Path(f"{output_prefix}-{shard_idx_1based:05d}-of-{total_shards:05d}.gguf")
+
+
+def _compute_tensor_spans(
+    tensors: List[TensorInfo],
+    data_bytes: int,
+    alignment: int,
+) -> List[Tuple[int, int]]:
+    """Compute (span_bytes, aligned_size) for each tensor from consecutive offsets."""
+    if not tensors:
+        return []
+    ordered = sorted(enumerate(tensors), key=lambda item: item[1].offset)
+    spans: List[Tuple[int, int]] = [(0, 0)] * len(tensors)
+    for pos, (orig_idx, tensor) in enumerate(ordered):
+        if tensor.offset < 0 or tensor.offset > data_bytes:
+            raise ValueError(
+                f"Tensor {tensor.name!r} offset {tensor.offset} out of data range [0, {data_bytes}]"
+            )
+        next_offset = ordered[pos + 1][1].offset if pos + 1 < len(ordered) else data_bytes
+        span_bytes = next_offset - tensor.offset
+        if span_bytes < 0:
+            raise ValueError(
+                f"Overlapping tensor offset for {tensor.name!r}: {tensor.offset} > {next_offset}"
+            )
+        aligned_size = align_up(span_bytes, alignment)
+        spans[orig_idx] = (span_bytes, aligned_size)
+    return spans
+
+
+def _partition_tensors_for_split(
+    tensors: List[TensorInfo],
+    spans: List[Tuple[int, int]],
+    max_shard_bytes: int,
+) -> List[List[int]]:
+    """Greedily partition tensor indices into shards <= max_shard_bytes (never splitting a tensor)."""
+    if max_shard_bytes <= 0:
+        raise ValueError(f"max_shard_bytes must be > 0, got {max_shard_bytes}")
+    shards: List[List[int]] = []
+    curr_shard: List[int] = []
+    curr_bytes = 0
+    for idx in range(len(tensors)):
+        _, aligned_size = spans[idx]
+        if curr_shard and curr_bytes + aligned_size > max_shard_bytes:
+            shards.append(curr_shard)
+            curr_shard = [idx]
+            curr_bytes = aligned_size
+        else:
+            curr_shard.append(idx)
+            curr_bytes += aligned_size
+    if curr_shard:
+        shards.append(curr_shard)
+    return shards
+
+
+def _build_shard_kv(
+    base_kv: List[Tuple[str, GGUFValue]],
+    shard_idx_0based: int,
+    total_shards: int,
+    total_tensors: int,
+    alignment: int,
+) -> List[Tuple[str, GGUFValue]]:
+    """Build llama-gguf-split compatible KV metadata for shard i (0-based)."""
+    split_kv = [
+        ("split.no", GGUFValue(GGUF_TYPE_UINT16, shard_idx_0based)),
+        ("split.count", GGUFValue(GGUF_TYPE_UINT16, total_shards)),
+        ("split.tensors.count", GGUFValue(GGUF_TYPE_INT32, total_tensors)),
+    ]
+    if shard_idx_0based == 0:
+        split_keys = {"split.no", "split.count", "split.tensors.count"}
+        filtered = [(k, v) for k, v in base_kv if k not in split_keys]
+        return filtered + split_kv
+    return [("general.alignment", GGUFValue(GGUF_TYPE_UINT32, alignment))] + split_kv
+
+
+def _stream_copy_bytes(
+    f_in: BinaryIO,
+    f_out: BinaryIO,
+    nbytes: int,
+    chunk_bytes: int,
+    hasher: Optional[Any] = None,
+) -> None:
+    """Stream nbytes from f_in to f_out using a fixed-size buffer."""
+    remaining = nbytes
+    while remaining > 0:
+        chunk = f_in.read(min(chunk_bytes, remaining))
+        if not chunk:
+            raise EOFError("Unexpected EOF while streaming tensor payload")
+        f_out.write(chunk)
+        if hasher is not None:
+            hasher.update(chunk)
+        remaining -= len(chunk)
+
+
+def _write_and_hash(f_out: BinaryIO, data: bytes, hasher: Optional[Any]) -> None:
+    f_out.write(data)
+    if hasher is not None:
+        hasher.update(data)
+
+
+def plan_shards(
+    f_in: BinaryIO,
+    total_file_size: int,
+    output_prefix: Path | str,
+    max_shard_bytes: int,
+    *,
+    tokenizer_model: Optional[Path | str] = None,
+) -> ShardedConversionPlan:
+    """Read GGUF header from f_in and build a complete multi-shard conversion plan without reading payloads."""
+    f_in.seek(0)
+    kv_list, tensors, alignment, in_data_offset = read_gguf_header(f_in)
+    if in_data_offset > total_file_size:
+        raise ValueError(f"Corrupt GGUF: data_offset {in_data_offset} > file size {total_file_size}")
+    data_bytes = total_file_size - in_data_offset
+
+    new_kv, expert_count_converted, added_keys = transform_kv_for_llamacpp(
+        kv_list, tokenizer_model=tokenizer_model
+    )
+    new_tensors: List[TensorInfo] = []
+    renamed_count = 0
+    for t in tensors:
+        new_name = map_tensor_name_ds4_to_llamacpp(t.name)
+        if new_name != t.name:
+            renamed_count += 1
+        new_tensors.append(TensorInfo(name=new_name, dims=t.dims, ggml_type=t.ggml_type, offset=t.offset))
+
+    spans = _compute_tensor_spans(tensors, data_bytes, alignment)
+    shard_groups = _partition_tensors_for_split(tensors, spans, max_shard_bytes)
+    total_shards = len(shard_groups)
+    total_tensors = len(tensors)
+
+    residual_pairs, tensor_to_residual_pair, prefused_count = _index_residual_gate_pairs(tensors)
+
+    shard_plans: List[ShardPlan] = []
+    shard_headers: List[bytes] = []
+    shard_tensor_lists: List[List[int]] = []
+
+    for s_idx, t_indices in enumerate(shard_groups):
+        shard_kv = _build_shard_kv(new_kv, s_idx, total_shards, total_tensors, alignment)
+        shard_tensor_infos: List[TensorInfo] = []
+        shard_offset = 0
+        for t_idx in t_indices:
+            nt = new_tensors[t_idx]
+            _, aligned_size = spans[t_idx]
+            shard_tensor_infos.append(
+                TensorInfo(
+                    name=nt.name,
+                    dims=nt.dims,
+                    ggml_type=nt.ggml_type,
+                    offset=shard_offset,
+                )
+            )
+            shard_offset += aligned_size
+
+        header_bytes = build_gguf_header_bytes(shard_kv, shard_tensor_infos, alignment)
+        out_path = format_split_path(output_prefix, s_idx + 1, total_shards)
+        shard_plans.append(
+            ShardPlan(
+                shard_idx=s_idx + 1,
+                total_shards=total_shards,
+                out_path=str(out_path),
+                n_tensors=len(t_indices),
+                header_bytes=len(header_bytes),
+                payload_bytes=shard_offset,
+                bytes=len(header_bytes) + shard_offset,
+            )
+        )
+        shard_headers.append(header_bytes)
+        shard_tensor_lists.append(t_indices)
+
+    return ShardedConversionPlan(
+        kv_in=len(kv_list),
+        kv_out=len(new_kv),
+        tensors_total=total_tensors,
+        tensors_renamed=renamed_count,
+        tensors_prefused=prefused_count,
+        expert_count_converted=expert_count_converted,
+        added_keys=added_keys,
+        in_data_offset=in_data_offset,
+        data_bytes=data_bytes,
+        alignment=alignment,
+        new_kv=new_kv,
+        tensors=tensors,
+        new_tensors=new_tensors,
+        spans=spans,
+        shard_plans=shard_plans,
+        shard_headers=shard_headers,
+        shard_tensor_lists=shard_tensor_lists,
+        residual_pairs=residual_pairs,
+        tensor_to_residual_pair=tensor_to_residual_pair,
+    )
+
+
+def min_source_offset_for_shards(plan: ShardedConversionPlan, shard_indices_0based: List[int]) -> int:
+    """Return the minimum byte offset in the source GGUF needed to build the given shards."""
+    if not shard_indices_0based:
+        return plan.in_data_offset + plan.data_bytes
+    min_off: Optional[int] = None
+    for s_idx in shard_indices_0based:
+        for t_idx in plan.shard_tensor_lists[s_idx]:
+            off = plan.in_data_offset + plan.tensors[t_idx].offset
+            if min_off is None or off < min_off:
+                min_off = off
+            pair_key = plan.tensor_to_residual_pair.get(t_idx)
+            if pair_key is not None:
+                t_norm, t_resid = plan.residual_pairs[pair_key]
+                for partner in (t_norm, t_resid):
+                    p_off = plan.in_data_offset + partner.offset
+                    if p_off < min_off:
+                        min_off = p_off
+    return min_off if min_off is not None else (plan.in_data_offset + plan.data_bytes)
+
+
+def write_gguf_shard(
+    f_in: BinaryIO,
+    plan: ShardedConversionPlan,
+    shard_idx_0based: int,
+    out_path: Optional[Path | str] = None,
+    *,
+    chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    compute_sha256: bool = False,
+) -> Tuple[Path, int, Optional[str]]:
+    """Write a single shard with lazy per-shard residual-gate pre-fusion and optional streaming SHA256."""
+    shard_plan = plan.shard_plans[shard_idx_0based]
+    target_path = Path(out_path) if out_path is not None else Path(shard_plan.out_path)
+    target_path.parent.mkdir(parents=True, exist_ok=True)
+
+    t_indices = plan.shard_tensor_lists[shard_idx_0based]
+    needed_pair_keys = sorted(
+        {plan.tensor_to_residual_pair[t_idx] for t_idx in t_indices if t_idx in plan.tensor_to_residual_pair}
+    )
+    patches_by_offset = (
+        _compute_residual_patches_for_keys(
+            f_in, plan.in_data_offset, plan.residual_pairs, needed_pair_keys
+        )
+        if needed_pair_keys
+        else {}
+    )
+
+    hasher = hashlib.sha256() if compute_sha256 else None
+    header = plan.shard_headers[shard_idx_0based]
+    with target_path.open("wb") as f_out:
+        _write_and_hash(f_out, header, hasher)
+        for t_idx in t_indices:
+            orig_tensor = plan.tensors[t_idx]
+            span_bytes, aligned_size = plan.spans[t_idx]
+            fused = patches_by_offset.get(orig_tensor.offset)
+            if fused is not None:
+                if len(fused) > aligned_size:
+                    raise ValueError(
+                        f"Fused tensor {orig_tensor.name!r} exceeds aligned size: "
+                        f"{len(fused)} > {aligned_size}"
+                    )
+                _write_and_hash(f_out, fused, hasher)
+                pad = aligned_size - len(fused)
+                if pad > 0:
+                    _write_and_hash(f_out, b"\x00" * pad, hasher)
+            else:
+                f_in.seek(plan.in_data_offset + orig_tensor.offset)
+                _stream_copy_bytes(f_in, f_out, span_bytes, chunk_bytes, hasher=hasher)
+                pad = aligned_size - span_bytes
+                if pad > 0:
+                    _write_and_hash(f_out, b"\x00" * pad, hasher)
+
+    return target_path, shard_plan.bytes, (hasher.hexdigest() if hasher is not None else None)
+
+
+def _convert_gguf_sharded(
+    f_in: BinaryIO,
+    total_file_size: int,
+    output_prefix: Path | str,
+    max_shard_bytes: int,
+    *,
+    tokenizer_model: Optional[Path | str],
+    dry_run: bool,
+    plan_shards_only: bool,
+    only_shard: Optional[int],
+    chunk_bytes: int,
+) -> ConversionStats:
+    """Plan and/or write llama-gguf-split compatible multi-shard GGUF files."""
+    plan = plan_shards(
+        f_in,
+        total_file_size,
+        output_prefix,
+        max_shard_bytes,
+        tokenizer_model=tokenizer_model,
+    )
+    total_shards = len(plan.shard_plans)
+    if only_shard is not None and (only_shard < 1 or only_shard > total_shards):
+        raise ValueError(f"--only-shard must be in [1, {total_shards}], got {only_shard}")
+
+    if not dry_run and not plan_shards_only:
+        target_indices = [only_shard - 1] if only_shard is not None else list(range(total_shards))
+        for s_idx in target_indices:
+            write_gguf_shard(f_in, plan, s_idx, chunk_bytes=chunk_bytes)
+
+    return ConversionStats(
+        kv_in=plan.kv_in,
+        kv_out=plan.kv_out,
+        tensors_total=plan.tensors_total,
+        tensors_renamed=plan.tensors_renamed,
+        tensors_prefused=plan.tensors_prefused,
+        expert_count_converted=plan.expert_count_converted,
+        added_keys=plan.added_keys,
+        in_data_offset=plan.in_data_offset,
+        out_data_offset=plan.shard_plans[0].header_bytes if plan.shard_plans else 0,
+        data_bytes=plan.data_bytes,
+        shards=plan.shard_plans,
+    )
+
+
+def convert_gguf_stream_for_llamacpp(
+    f_in: BinaryIO,
     output_path: Optional[Path | str] = None,
     *,
+    total_file_size: Optional[int] = None,
     dry_run: bool = False,
     chunk_bytes: int = DEFAULT_CHUNK_BYTES,
     tokenizer_model: Optional[Path | str] = None,
+    split_max_gb: Optional[float] = None,
+    split_max_bytes: Optional[int] = None,
+    only_shard: Optional[int] = None,
+    plan_shards: bool = False,
+    default_output_prefix: Optional[Path | str] = None,
 ) -> ConversionStats:
-    """Convert a ds4 Ergo GGUF to llama.cpp Ergo GGUF in constant RAM."""
-    in_path = Path(input_path)
-    if not in_path.is_file():
-        raise FileNotFoundError(f"Input GGUF not found: {in_path}")
-    if not dry_run and output_path is None:
-        raise ValueError("output_path is required unless dry_run=True")
+    """Convert a ds4 Ergo GGUF stream (any seekable BinaryIO) to llama.cpp Ergo GGUF in constant RAM."""
+    if split_max_gb is not None and split_max_bytes is not None:
+        raise ValueError("Specify at most one of split_max_gb or split_max_bytes")
 
-    total_file_size = in_path.stat().st_size
-    with in_path.open("rb") as f_in:
-        kv_list, tensors, alignment, in_data_offset = read_gguf_header(f_in)
-        if in_data_offset > total_file_size:
-            raise ValueError(f"Corrupt GGUF: data_offset {in_data_offset} > file size {total_file_size}")
-        data_bytes = total_file_size - in_data_offset
+    max_shard_bytes: Optional[int] = None
+    if split_max_gb is not None:
+        if split_max_gb <= 0:
+            raise ValueError(f"split_max_gb must be > 0, got {split_max_gb}")
+        max_shard_bytes = int(split_max_gb * (1024**3))
+    elif split_max_bytes is not None:
+        if split_max_bytes <= 0:
+            raise ValueError(f"split_max_bytes must be > 0, got {split_max_bytes}")
+        max_shard_bytes = int(split_max_bytes)
 
-        new_kv, expert_count_converted, added_keys = transform_kv_for_llamacpp(
-            kv_list, tokenizer_model=tokenizer_model
+    if (only_shard is not None or plan_shards) and max_shard_bytes is None:
+        raise ValueError("only_shard and plan_shards require split_max_gb or split_max_bytes")
+    if not dry_run and not plan_shards and output_path is None:
+        raise ValueError("output_path is required unless dry_run=True or plan_shards=True")
+
+    if total_file_size is None:
+        f_in.seek(0, io.SEEK_END)
+        total_file_size = f_in.tell()
+
+    if max_shard_bytes is not None:
+        output_prefix = output_path if output_path is not None else (default_output_prefix or Path("output"))
+        return _convert_gguf_sharded(
+            f_in=f_in,
+            total_file_size=total_file_size,
+            output_prefix=output_prefix,
+            max_shard_bytes=max_shard_bytes,
+            tokenizer_model=tokenizer_model,
+            dry_run=dry_run,
+            plan_shards_only=plan_shards,
+            only_shard=only_shard,
+            chunk_bytes=chunk_bytes,
         )
-        new_tensors: List[TensorInfo] = []
-        renamed_count = 0
-        for t in tensors:
-            new_name = map_tensor_name_ds4_to_llamacpp(t.name)
-            if new_name != t.name:
-                renamed_count += 1
-            new_tensors.append(TensorInfo(name=new_name, dims=t.dims, ggml_type=t.ggml_type, offset=t.offset))
 
-        patches, prefused_count = _collect_residual_gate_patches(
-            f_in, tensors, in_data_offset, read_payload=not dry_run
-        )
+    f_in.seek(0)
+    kv_list, tensors, alignment, in_data_offset = read_gguf_header(f_in)
+    if in_data_offset > total_file_size:
+        raise ValueError(f"Corrupt GGUF: data_offset {in_data_offset} > file size {total_file_size}")
+    data_bytes = total_file_size - in_data_offset
 
-        header_bytes = build_gguf_header_bytes(new_kv, new_tensors, alignment)
-        out_data_offset = len(header_bytes)
+    new_kv, expert_count_converted, added_keys = transform_kv_for_llamacpp(
+        kv_list, tokenizer_model=tokenizer_model
+    )
+    new_tensors: List[TensorInfo] = []
+    renamed_count = 0
+    for t in tensors:
+        new_name = map_tensor_name_ds4_to_llamacpp(t.name)
+        if new_name != t.name:
+            renamed_count += 1
+        new_tensors.append(TensorInfo(name=new_name, dims=t.dims, ggml_type=t.ggml_type, offset=t.offset))
 
-        if not dry_run:
-            out_path = Path(output_path)  # type: ignore[arg-type]
-            out_path.parent.mkdir(parents=True, exist_ok=True)
-            f_in.seek(in_data_offset)
-            with out_path.open("wb") as f_out:
-                f_out.write(header_bytes)
-                remaining = data_bytes
-                cursor = 0
-                patch_idx = 0
-                while remaining > 0:
-                    to_read = min(chunk_bytes, remaining)
-                    chunk = f_in.read(to_read)
-                    if not chunk:
-                        raise EOFError("Unexpected EOF while streaming tensor payload")
-                    chunk_end = cursor + len(chunk)
-                    while patch_idx < len(patches) and patches[patch_idx][0] + len(patches[patch_idx][1]) <= cursor:
-                        patch_idx += 1
-                    if patch_idx < len(patches) and patches[patch_idx][0] < chunk_end:
-                        buf = bytearray(chunk)
-                        j = patch_idx
-                        while j < len(patches) and patches[j][0] < chunk_end:
-                            p_start, p_bytes = patches[j]
-                            p_end = p_start + len(p_bytes)
-                            ov_start = max(cursor, p_start)
-                            ov_end = min(chunk_end, p_end)
-                            buf[ov_start - cursor : ov_end - cursor] = p_bytes[
-                                ov_start - p_start : ov_end - p_start
-                            ]
-                            j += 1
-                        f_out.write(buf)
-                    else:
-                        f_out.write(chunk)
-                    cursor = chunk_end
-                    remaining -= len(chunk)
+    patches, prefused_count = _collect_residual_gate_patches(
+        f_in, tensors, in_data_offset, read_payload=not dry_run
+    )
+
+    header_bytes = build_gguf_header_bytes(new_kv, new_tensors, alignment)
+    out_data_offset = len(header_bytes)
+
+    if not dry_run:
+        out_path = Path(output_path)  # type: ignore[arg-type]
+        out_path.parent.mkdir(parents=True, exist_ok=True)
+        f_in.seek(in_data_offset)
+        with out_path.open("wb") as f_out:
+            f_out.write(header_bytes)
+            remaining = data_bytes
+            cursor = 0
+            patch_idx = 0
+            while remaining > 0:
+                to_read = min(chunk_bytes, remaining)
+                chunk = f_in.read(to_read)
+                if not chunk:
+                    raise EOFError("Unexpected EOF while streaming tensor payload")
+                chunk_end = cursor + len(chunk)
+                while patch_idx < len(patches) and patches[patch_idx][0] + len(patches[patch_idx][1]) <= cursor:
+                    patch_idx += 1
+                if patch_idx < len(patches) and patches[patch_idx][0] < chunk_end:
+                    buf = bytearray(chunk)
+                    j = patch_idx
+                    while j < len(patches) and patches[j][0] < chunk_end:
+                        p_start, p_bytes = patches[j]
+                        p_end = p_start + len(p_bytes)
+                        ov_start = max(cursor, p_start)
+                        ov_end = min(chunk_end, p_end)
+                        buf[ov_start - cursor : ov_end - cursor] = p_bytes[
+                            ov_start - p_start : ov_end - p_start
+                        ]
+                        j += 1
+                    f_out.write(buf)
+                else:
+                    f_out.write(chunk)
+                cursor = chunk_end
+                remaining -= len(chunk)
 
     return ConversionStats(
         kv_in=len(kv_list),
@@ -552,6 +971,54 @@ def convert_gguf_for_llamacpp(
         out_data_offset=out_data_offset,
         data_bytes=data_bytes,
     )
+
+
+def convert_gguf_for_llamacpp(
+    input_path: Path | str | BinaryIO,
+    output_path: Optional[Path | str] = None,
+    *,
+    dry_run: bool = False,
+    chunk_bytes: int = DEFAULT_CHUNK_BYTES,
+    tokenizer_model: Optional[Path | str] = None,
+    split_max_gb: Optional[float] = None,
+    split_max_bytes: Optional[int] = None,
+    only_shard: Optional[int] = None,
+    plan_shards: bool = False,
+    total_file_size: Optional[int] = None,
+) -> ConversionStats:
+    """Convert a ds4 Ergo GGUF (file path or seekable BinaryIO) to llama.cpp Ergo GGUF in constant RAM."""
+    if not isinstance(input_path, (str, Path)):
+        return convert_gguf_stream_for_llamacpp(
+            input_path,
+            output_path,
+            total_file_size=total_file_size,
+            dry_run=dry_run,
+            chunk_bytes=chunk_bytes,
+            tokenizer_model=tokenizer_model,
+            split_max_gb=split_max_gb,
+            split_max_bytes=split_max_bytes,
+            only_shard=only_shard,
+            plan_shards=plan_shards,
+        )
+
+    in_path = Path(input_path)
+    if not in_path.is_file():
+        raise FileNotFoundError(f"Input GGUF not found: {in_path}")
+    file_size = in_path.stat().st_size if total_file_size is None else total_file_size
+    with in_path.open("rb") as f_in:
+        return convert_gguf_stream_for_llamacpp(
+            f_in,
+            output_path,
+            total_file_size=file_size,
+            dry_run=dry_run,
+            chunk_bytes=chunk_bytes,
+            tokenizer_model=tokenizer_model,
+            split_max_gb=split_max_gb,
+            split_max_bytes=split_max_bytes,
+            only_shard=only_shard,
+            plan_shards=plan_shards,
+            default_output_prefix=in_path.with_suffix(""),
+        )
 
 
 def main() -> int:
@@ -572,7 +1039,39 @@ def main() -> int:
         default=DEFAULT_CHUNK_BYTES,
         help=f"Streaming copy buffer size in bytes (default: {DEFAULT_CHUNK_BYTES})",
     )
+    parser.add_argument(
+        "--split-max-gb",
+        type=float,
+        default=None,
+        help="Enable llama-gguf-split compatible multi-shard output with max GiB per shard (e.g. 22.0)",
+    )
+    parser.add_argument(
+        "--split-max-bytes",
+        type=int,
+        default=None,
+        help="Enable llama-gguf-split compatible multi-shard output with max bytes per shard",
+    )
+    parser.add_argument(
+        "--only-shard",
+        "--shard-index",
+        dest="only_shard",
+        type=int,
+        default=None,
+        help="1-based shard index to write (with --split-max-gb/--split-max-bytes); prints JSON summary",
+    )
+    parser.add_argument(
+        "--plan-shards",
+        action="store_true",
+        help="Print exact shard plan (count, paths, sizes) as JSON without writing data",
+    )
     args = parser.parse_args()
+
+    if args.split_max_gb is not None and args.split_max_bytes is not None:
+        parser.error("Specify at most one of --split-max-gb or --split-max-bytes")
+    if (args.only_shard is not None or args.plan_shards) and (
+        args.split_max_gb is None and args.split_max_bytes is None
+    ):
+        parser.error("--only-shard and --plan-shards require --split-max-gb or --split-max-bytes")
 
     stats = convert_gguf_for_llamacpp(
         args.input,
@@ -580,7 +1079,47 @@ def main() -> int:
         dry_run=args.dry_run,
         chunk_bytes=args.chunk_bytes,
         tokenizer_model=args.tokenizer_model,
+        split_max_gb=args.split_max_gb,
+        split_max_bytes=args.split_max_bytes,
+        only_shard=args.only_shard,
+        plan_shards=args.plan_shards,
     )
+    if args.plan_shards:
+        print(
+            json.dumps(
+                {
+                    "total_shards": len(stats.shards),
+                    "total_tensors": stats.tensors_total,
+                    "shards": [
+                        {
+                            "shard_idx": s.shard_idx,
+                            "out_path": s.out_path,
+                            "n_tensors": s.n_tensors,
+                            "header_bytes": s.header_bytes,
+                            "payload_bytes": s.payload_bytes,
+                            "bytes": s.bytes,
+                        }
+                        for s in stats.shards
+                    ],
+                },
+                indent=2,
+            )
+        )
+        return 0
+    if args.only_shard is not None and not args.dry_run:
+        s = stats.shards[args.only_shard - 1]
+        print(
+            json.dumps(
+                {
+                    "shard_idx": s.shard_idx,
+                    "total_shards": s.total_shards,
+                    "out_path": s.out_path,
+                    "n_tensors": s.n_tensors,
+                    "bytes": s.bytes,
+                }
+            )
+        )
+        return 0
     print(
         f"GGUF conversion {'(dry-run) ' if args.dry_run else ''}complete: "
         f"kv={stats.kv_in}->{stats.kv_out}, "
@@ -589,6 +1128,7 @@ def main() -> int:
         f"added_keys={stats.added_keys}, "
         f"data_offset={stats.in_data_offset}->{stats.out_data_offset}, "
         f"payload_bytes={stats.data_bytes}"
+        + (f", shards={len(stats.shards)}" if stats.shards else "")
     )
     return 0
 
