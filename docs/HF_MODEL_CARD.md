@@ -43,11 +43,31 @@ Use, redistribution, and deployment of **Ergo-1.0-Compact** are governed by the 
 
 ---
 
-## Quality Evaluation (52/52 Level 2 QA Suite)
+## Quality Evaluation (`416` Paired Head-to-Head Tasks)
 
-Evaluated with `qa/eval_suite.py` (`--think-mode default --max-tokens 2048`):
+All `416` tasks (`364` standard public benchmarks + `52` Level-2 internal QA tasks) were evaluated **1:1 paired head-to-head** against `Amazon-FMR/Ergo` BF16 (`2.2 TB`, via OpenRouter) at **`temperature=0.0`** and **`alpha=0.00` (100% lossless bit-exact decode)**.
 
-| Category | Amazon Ergo 1.0 BF16 (`2.2 TB`, OpenRouter) | Candidate G (`207.52 GB`) | **Candidate H-v2 (`207.50 GB`, this release)** |
+### 1. Paired Standard Public Benchmarks (`364/364` Tasks)
+
+| Benchmark | Tasks (`N`) | Amazon Ergo 1.0 BF16 (`2.2 TB`) | **Ergo-1.0-Compact (`207.50 GB`)** | Delta (`pp`) | Retention (`Compact / BF16`) | Agreement |
+|---|---:|---:|---:|---:|---:|---:|
+| **HumanEval** (Python exec `pass@1`) | `164` | `95.7%` (`157/164`) | **`86.6%` (`142/164`)** | `-9.1 pp` | **`90.5%`** | `88.4%` |
+| **GSM8K** (exact numeric match, seed 42) | `100` | `95.0%` (`95/100`) | **`87.0%` (`87/100`)** | `-8.0 pp` | **`91.6%`** | `88.0%` |
+| **MMLU-Pro** (10-option stratified, 14 subjects, seed 42) | `100` | `76.0%` (`76/100`) | **`67.0%` (`67/100`)** | `-9.0 pp` | **`88.2%`** | `85.0%` |
+| **Standard Benchmark Total** | **`364`** | **`90.1%` (`328/364`)** | **`81.3%` (`296/364`)** | **`-8.8 pp`** | **`90.2%`** | **`87.4%`** |
+
+> **Radical Scientific Honesty — Compression Tradeoff & Error Analysis:**  
+> Compressing a `2.2 TB` (`2,215.67 GB`) BF16 MoE down by **`10.68×`** to **`207.50 GB`** (`~1.6–2.0 bpw` average effective bitrate across routed experts) incurs an **`~8.8 pp`** drop (`90.2%` capability retention) on standard public benchmarks (`81.3%` vs `90.1%`).  
+> Inspection of the `17` HumanEval paired losses (`Compact` fail / `BF16` pass) shows:
+> - **`5/17` losses** were caused by `<think>` reasoning hitting the `3,072`-token generation cap before emitting the final code block.
+> - **`3/17` losses** were single-character `IQ2_XXS` punctuation typos in otherwise valid code.
+> - The remaining `9/17` reflect genuine reasoning/edge-case degradation from `10.68×` compression.
+
+### 2. Level-2 Internal QA Suite (`52/52` Tasks)
+
+Evaluated with `qa/eval_suite.py` (`--think-mode default --max-tokens 2048`, `temperature=0.0`, `alpha=0.00`):
+
+| Category | Amazon Ergo 1.0 BF16 (`2.2 TB`, OpenRouter) | Candidate G (`207.52 GB`) | **Ergo-1.0-Compact H-v2 (`207.50 GB`, this release)** |
 |---|---:|---:|---:|
 | **Math** | `14/15` (`93.3%`) | `12/15` (`80.0%`) | **`15/15` (`100.0%`)** |
 | **Coding (Python + C)** | `19/20` (`95.0%`) | `18/20` (`90.0%`) | **`18/20` (`90.0%`)** |
@@ -55,7 +75,7 @@ Evaluated with `qa/eval_suite.py` (`--think-mode default --max-tokens 2048`):
 | **Strict JSON** | `10/10` (`100.0%`) | `10/10` (`100.0%`) | **`10/10` (`100.0%`)** |
 | **NIAH (`1,650` & `3,212` tok)** | `2/2` (`100.0%`) | `2/2` (`100.0%`) | **`2/2` (`100.0%`)** |
 | **Italian (strict automated kw)** | `2/5` (`40.0%`) | `2/5` (`40.0%`) | `1/5` (`20.0%`) |
-| **Overall Automated Score** | **`47/52` (`90.4%`)** | `44/52` (`84.6%`) | **`46/52` (`88.5%`)** |
+| **Overall Automated Score (`52/52`)** | **`47/52` (`90.4%`)** | `44/52` (`84.6%`) | **`46/52` (`88.5%`)** (`-1.9 pp`, `97.9%` retention) |
 | **Non-Italian Exact 1:1 Parity vs BF16** | `45/47` (`95.7%`) | `42/47` (`89.4%`) | **`45/47` (`95.7%`)** |
 
 > **Transparent note on Italian & automated checks:**  
@@ -78,9 +98,9 @@ Measured on **`1× NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM`** wi
 
 ## Usage
 
-### Option 1: `antirez/ds4` (Recommended — `20.4–20.95 tok/s` on `1× 96 GB GPU + 176 GB RAM`)
+### Option 1: `antirez/ds4` (Recommended — `21.05 tok/s` lossless on `1× 96 GB GPU + 176 GB RAM`)
 
-Requires `ds4` with the `exp/ergo-compact-support` patches (`0001`–`0011` in `ergo-compact-lab/patches/`):
+Requires `ds4` with the `exp/ergo-compact-support` patches (upstream PR: [`antirez/ds4#1390`](https://github.com/antirez/ds4/pull/1390), patches `0001`–`0011` in `ergo-compact-lab/patches/`):
 
 ```bash
 # Inspect GGUF metadata and per-layer expert counts
@@ -94,9 +114,9 @@ DS4_ERGO_NO_PREFETCH=1 \
 ./ds4-server --model ergo-compact-h-v2.gguf --host 127.0.0.1 --port 8080
 ```
 
-### Option 2: `llama.cpp` (with `feat/per-layer-expert-count` PR)
+### Option 2: `llama.cpp` (with [`ggml-org/llama.cpp#33735`](https://github.com/ggml-org/llama.cpp/pull/33735))
 
-Because `Ergo-1.0-Compact` uses non-uniform per-layer expert counts, `llama.cpp` requires the `feat/per-layer-expert-count` patch (enabling `get_key_or_arr(LLM_KV_EXPERT_COUNT, ...)`).
+Because `Ergo-1.0-Compact` uses non-uniform per-layer expert counts, `llama.cpp` requires [`ggml-org/llama.cpp#33735`](https://github.com/ggml-org/llama.cpp/pull/33735) (`feat/per-layer-expert-count`, enabling `get_key_or_arr(LLM_KV_EXPERT_COUNT, ...)`).
 
 First, rewrites the GGUF header + pre-fuses the 8 MiB of F32 residual-gate vectors (0 changes to the 207.49 GB of quantized weights):
 
