@@ -1,7 +1,7 @@
 # X / Twitter Announcement Thread Draft — Ergo-1.0-Compact
 
-> **Status:** Local draft only (`DO NOT PUBLISH` until weights & repo are public).  
-> **Charts directory:** `/tmp/ergo-compact-lab/docs/charts/`
+> **Status:** Ready to publish (10-shard `207.49 GB` GGUF weights live on Hugging Face; `ergo-compact-lab` public on GitHub).  
+> **Charts directory:** `docs/charts/` (`footprint_vs_hardware.png`, `benchmark_comparison_416.png`, `speed_progression.png`)
 
 ---
 
@@ -9,7 +9,7 @@
 
 `[Attach: footprint_vs_hardware.png]`
 
-We compressed **Amazon Ergo 1.0** from **2.2 TB** (BF16) down to **207.5 GB** (**10.68× smaller**) — and got it running **100% lossless at 21.05 tok/s** on a **single 96 GB GPU + 176 GB RAM**.
+We compressed **Amazon Ergo 1.0** from **2.2 TB** (BF16) down to **207.49 GB** (10-shard GGUF, **10.68× smaller**) — and got it running **100% lossless at 21.05 tok/s** on a **single 96 GB GPU + 176 GB RAM**.
 
 No cluster. No 512 GB unified-memory rig. Just one RTX PRO 6000 Blackwell workstation.
 
@@ -61,10 +61,10 @@ Fast compression is useless at 0.45 tok/s. Working with `@antirez`'s `ds4` engin
 
 Everything is reproducible and open:
 
-- **Weights (207.50 GB GGUF):** `https://huggingface.co/Tomd7/Ergo-1.0-Compact-GGUF` `[LINK ON PUBLISH]`
-- **Compression & Eval Lab:** `https://github.com/tedin7/ergo-compact-lab` `[LINK ON PUBLISH]`
-- **Upstream `ds4` CUDA + L2 cache PR:** `https://github.com/antirez/ds4/pull/1390` (`antirez/ds4#1390`)
-- **Upstream `llama.cpp` non-uniform MoE PR:** `https://github.com/ggml-org/llama.cpp/pull/33735` (`ggml-org/llama.cpp#33735`)
+- **Weights (207.49 GB, 10-shard GGUF):** https://huggingface.co/Tomd7/Ergo-1.0-Compact-GGUF
+- **Compression & Eval Lab (416 tasks):** https://github.com/tedin7/ergo-compact-lab
+- **Upstream `ds4` CUDA + L2 cache PR:** https://github.com/antirez/ds4/pull/1390 (`antirez/ds4#1390`)
+- **Upstream `llama.cpp` non-uniform MoE PR:** https://github.com/ggml-org/llama.cpp/pull/33735 (`ggml-org/llama.cpp#33735`)
 
 Built in the open, benchmarked head-to-head against BF16.
 
@@ -72,11 +72,12 @@ Built in the open, benchmarked head-to-head against BF16.
 
 ## Opzione Sintesi in Italiano (Single Post / Summary)
 
-Abbiamo compresso **Amazon Ergo 1.0** da **2,2 TB** (BF16) a **207,5 GB** (**10,68× più piccolo**), portandolo a **21,05 tok/s 100% lossless bit-exact** su **1× RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM** (0 GB di I/O su disco, da 0,45 tok/s iniziali = **46,8×**; fino a **25,68 tok/s** opt-in con `--reuse-gating-alpha 0.12`).
+Abbiamo compresso **Amazon Ergo 1.0** da **2,2 TB** (BF16) a **207,49 GB** (GGUF in 10 shard, **10,68× più piccolo**), portandolo a **21,05 tok/s 100% lossless bit-exact** su **1× RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM** (0 GB di I/O su disco, da 0,45 tok/s iniziali = **46,8×**; fino a **25,68 tok/s** opt-in con `--reuse-gating-alpha 0.12`).
 
 Su **416 benchmark appaiati 1:1** contro l'originale BF16 (`temp=0.0`, `alpha=0.00`):
 - **364 benchmark pubblici standard** (HumanEval 164, GSM8K 100, MMLU-Pro 100): **81,3%** (`296/364`) vs **90,1%** (`328/364`) → **90,2% di retention** (`-8,8 pp`, compromesso onesto per 10,68× di compressione).
 - **52 QA interni Level-2**: **88,5%** (`46/52`, `15/15` Math) vs **90,4%** (`47/52`).
 
-PR upstream aperte: `antirez/ds4#1390` e `ggml-org/llama.cpp#33735`.  
-Pesi e codice (al rilascio): `huggingface.co/Tomd7/Ergo-1.0-Compact-GGUF` `[LINK ON PUBLISH]` | `github.com/tedin7/ergo-compact-lab` `[LINK ON PUBLISH]`.
+PR upstream: https://github.com/antirez/ds4/pull/1390 e https://github.com/ggml-org/llama.cpp/pull/33735  
+Pesi (10 shard GGUF): https://huggingface.co/Tomd7/Ergo-1.0-Compact-GGUF  
+Codice e benchmark (416 task): https://github.com/tedin7/ergo-compact-lab
