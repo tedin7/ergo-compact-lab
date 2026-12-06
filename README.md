@@ -127,3 +127,9 @@ python3 assembler/convert_gguf_for_llamacpp.py \
 
 - **Code, scripts, and patches in this repository:** MIT / Apache-2.0 compatible (upstream `ds4` and `llama.cpp` patches follow their respective repository licenses).
 - **Model weights (`Ergo-1.0-Compact`):** Derived from `Amazon-FMR/Ergo` and governed by the **Amazon Ergo Open-Weights License** and **Acceptable Use Policy**.
+
+---
+**Work with the author**
+I take paid, fixed-scope engagements on compact LLM training, pruning, and single-GPU inference ($450 60-min audit or sprint).
+Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min | vLLM Autotuner Kit: https://tommaso83.gumroad.com/l/vllm-autotuner-kit
+Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
