@@ -131,5 +131,12 @@ python3 assembler/convert_gguf_for_llamacpp.py \
 ---
 **Work with the author**
 I take paid, fixed-scope engagements on compact LLM training, pruning, and single-GPU inference ($450 60-min audit or sprint).
-Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min | vLLM Autotuner Kit: https://tommaso83.gumroad.com/l/vllm-autotuner-kit
+Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min
 Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
+
+### Production Dev-Kits
+
+- [NIM / vLLM GPU Autotuner Kit](https://tommaso83.gumroad.com/l/vllm-autotuner-kit) (EUR 49)
+- [Self-Hosted Hybrid LLM Gateway + CI Eval Runner](https://tommaso83.gumroad.com/l/hybrid-llm-gateway) (EUR 79)
+- [Cloud-to-Hetzner FinOps Migration Kit](https://tommaso83.gumroad.com/l/cloud-to-hetzner-kit) (EUR 39)
+- Full catalog: https://tedin7.github.io/
