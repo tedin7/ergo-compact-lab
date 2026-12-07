@@ -1,8 +1,8 @@
-# Ergo-1.0-Compact (`207.50 GB`, `10.68x` smaller than `2.2 TB` BF16) + `21.05 tok/s` 100%-Lossless CUDA Inference on `1× 96 GB GPU + 176 GB RAM` (`46.8×` speedup over baseline)
+# Ergo-1.0-Compact (`207.50 GB`, `10.68x` smaller than `2.2 TB` BF16) + `26.09 tok/s` Steady CUDA Inference on `1× 96 GB GPU + 176 GB RAM` (`96.6×` speedup over naive `0.27 tok/s`)
 
-**`ergo-compact-lab`** is the reproducible compression, CUDA runtime optimization, and evaluation lab behind **Ergo-1.0-Compact** (Candidate H-v2) — a non-uniformly pruned and mixed-precision quantized GGUF release derived from [`Amazon-FMR/Ergo`](https://huggingface.co/Amazon-FMR/Ergo) (`2,215.67 GB` BF16, 64 layers, 256 routed experts per MoE layer).
+**`ergo-compact-lab`** is the reproducible compression, CUDA runtime optimization, and evaluation lab behind **Ergo-1.0-Compact v1** (Candidate H-v2) — a non-uniformly pruned and mixed-precision quantized GGUF release derived from [`Amazon-FMR/Ergo`](https://huggingface.co/Amazon-FMR/Ergo) (`2,215.67 GB` BF16, 64 layers, 256 routed experts + 1 shared expert per MoE layer).
 
-It shrinks a `2.2 TB` datacenter-class MoE down to **`207.50 GB` (`193.25 GiB`, `10.68×` smaller)** and runs **`100%` lossless bit-exact** at **`21.05 tok/s` sustained decode** (`137–150 tok/s` prefill, `0.00 GiB` steady-state disk I/O) on a **single `96 GB` workstation GPU (`RTX PRO 6000 Blackwell`) + `176 GB` system RAM**.
+It shrinks a `2.2 TB` datacenter-class MoE down to **`207.50 GB` (`193.25 GiB`, `10.68×` smaller)** and runs **`100%` char-exact** (`1142/1142` & `919/919` on 256 tokens) at **`26.09 tok/s` steady decode** (`96.6×` over naive `0.27 tok/s`, `0.00 GiB` steady-state disk I/O) on a **single `96 GB` workstation GPU (`RTX PRO 6000 Blackwell`, `sm_120a`) + `176 GB` system RAM** via stacked `antirez/ds4` PRs [`#1390`](https://github.com/antirez/ds4/pull/1390), [`#1391`](https://github.com/antirez/ds4/pull/1391), [`#1395`](https://github.com/antirez/ds4/pull/1395), and [`#1396`](https://github.com/antirez/ds4/pull/1396).
 
 ---
 
@@ -10,7 +10,7 @@ It shrinks a `2.2 TB` datacenter-class MoE down to **`207.50 GB` (`193.25 GiB`, 
 
 - **Weights on Hugging Face:** [`Tomd7/Ergo-1.0-Compact-GGUF`](https://huggingface.co/Tomd7/Ergo-1.0-Compact-GGUF) *(Amazon Ergo Open-Weights License)*
 - **Upstream PR (`llama.cpp`):** [`ggml-org/llama.cpp#33735`](https://github.com/ggml-org/llama.cpp/pull/33735) *(per-layer `n_expert_arr` for non-uniform pruned MoE models)*
-- **Upstream PR (`antirez/ds4`):** [`antirez/ds4#1390`](https://github.com/antirez/ds4/pull/1390) *(Micro-PR 1/4: compact Ergo format & mixed-quant runtime)*
+- **Upstream PRs (`antirez/ds4`):** [`#1390`](https://github.com/antirez/ds4/pull/1390), [`#1391`](https://github.com/antirez/ds4/pull/1391), [`#1395`](https://github.com/antirez/ds4/pull/1395), [`#1396`](https://github.com/antirez/ds4/pull/1396) *(stacked compact Ergo format, discrete-CUDA slab/L2 host cache, Blackwell kernels & lookahead speculation — `26.09 tok/s` steady)*
 
 ---
 
@@ -20,7 +20,7 @@ It shrinks a `2.2 TB` datacenter-class MoE down to **`207.50 GB` (`193.25 GiB`, 
 |---|---:|---:|---|
 | `Amazon-FMR/Ergo` (BF16) | `2,215.67 GB` | `1.00×` | `32× 80 GB` datacenter GPUs (`~2.56 TB` VRAM) |
 | `antirez/ergo-gguf` (`Q3`/`Q4`) | `368.14 GB` | `6.02×` | `512 GB` unified memory system |
-| **`Ergo-1.0-Compact` (H-v2)** | **`207.50 GB` (`193.25 GiB`)** | **`10.68×`** | **`1× 96 GB` GPU + `176 GB` RAM (`21.05 tok/s`, `0` disk I/O)** |
+| **`Ergo-1.0-Compact` v1 (H-v2)** | **`207.50 GB` (`193.25 GiB`)** | **`10.68×`** | **`1× 96 GB` GPU + `176 GB` RAM (`26.09 tok/s` steady, `0` disk I/O)** |
 
 ![Model Footprint vs Hardware](docs/charts/footprint_vs_hardware.png)
 
@@ -40,7 +40,9 @@ All `416` tasks (`364` standard public benchmarks + `52` Level-2 internal QA tas
 
 ![416 Paired Head-to-Head Benchmarks](docs/charts/benchmark_comparison_416.png)
 
-> **Honest Tradeoff & Error Notes:**
+> **Honest Tradeoff, Limits & Error Notes:**
+> - **High-concurrency serving (`>4` streams):** PCIe Gen5 host-to-device bandwidth saturates under multi-stream concurrency; use multi-GPU B200/GB300 nodes if you need high-concurrency serving.
+> - **Uniform sub-2-bit quantization:** Aggressive uniform sub-2-bit quantization breaks tool calling and multi-step coding loops; keeping embeddings, attention, `L0`, shared experts (`Q8_0`/`Q4_K`), and edge `down_proj` (`Q2_K`) at higher precision is mandatory.
 > - Compressing a `2.2 TB` BF16 MoE by **`10.68×`** (`~1.6–2.0 bpw` effective across routed experts) trades **`-8.8 pp`** on Standard-364 (`90.2%` capability retention).
 > - In HumanEval (`17` paired losses where BF16 passed and Compact failed): `5/17` hit the `3,072`-token generation cap inside `<think>` before emitting code, `3/17` were single-character `IQ2_XXS` punctuation typos, and `9/17` were genuine reasoning/edge-case losses.
 > - On Level-2 QA (`52/52`), Compact H-v2 achieves **`15/15` (`100%`) Math** (exceeding BF16 `14/15`), `18/20` Coding, `15/15` `<think>` closure, `10/10` strict JSON, `2/2` NIAH (`1,650` & `3,212` tok), and **`45/47` (`95.7%`) non-Italian 1:1 parity** with BF16 (with `0` baseline regressions; the `1/5` Italian automated score reflects strict literal keyword checks on fluent Italian outputs).
@@ -60,19 +62,18 @@ All `416` tasks (`364` standard public benchmarks + `52` Level-2 internal QA tas
 
 ---
 
-## CUDA Runtime Optimizations (`OPT1`–`OPT11`)
+## CUDA Runtime Optimizations (`antirez/ds4` PRs `#1390`, `#1391`, `#1395`, `#1396`)
 
-Measured on **`1× NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM`** (`sm_120a`, PCIe Gen5 x16 `56.6 GB/s` H2D, `4,268–4,295` VRAM slots + `9,110` L2 pinned host-RAM slots = `154.00 GiB`, `0.00 GiB` disk I/O):
+Measured on **`1× NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM`** (`sm_120a`, PCIe Gen5 x16 `56.6 GB/s` H2D, L2 pinned host-RAM cache, `0.00 GiB` disk I/O):
 
 | Stage | Key Optimization | Decode (`tok/s`) | Parity |
 |---|---|---:|---|
-| **Baseline** | Initial discrete-CUDA managed/page-fault path | `0.45` | Reference |
+| **Baseline** | Naive discrete-CUDA offload | `0.27` | Reference |
 | **`OPT2`–`OPT4`** | Device VRAM slabs, shared `IQ2_XXS` grid + `__popc`, Split-K Flash-Decoding, `float4` `ergo_rows` | `7.90` | `100%` lossless |
 | **`OPT5`–`OPT7`** | 2-tier exact VRAM slabs, GQA 8:1 shared-KV Split-K, O(1) LRU, batched `b=1` `ERGO_ROUTE`, fused `MIX_NORM` | `9.61` | `100%` lossless |
 | **`OPT8`** | Sub-expert 4-way parallel H2D striping across 12 reader workers (`ERGO_IO_WORKERS=12`) | `13.61` | `100%` lossless |
 | **`OPT9`–`OPT10.1`** | SLRU + expert-weighted Tier1, `MULTI_B1` kernels, L2 pinned host-RAM expert cache (`154 GiB` preloaded) | `19.26` | `100%` lossless |
-| **`OPT11` (Default)** | Residual-lookahead `L+1` router speculation (`spec_k=6, max_dma=2`) via non-polluting scratch DMA | **`21.05`** (`46.8×`) | **`100%` lossless (`3/3` bit-exact)** |
-| **Opt-In (`alpha=0.12`)** | `--reuse-gating-alpha 0.12` (router-reuse approximation, opt-in only) | `25.68` (`57.1×`) | `5/5` QA5 spot-check |
+| **`OPT11` / Stacked PRs (`#1390`, `#1391`, `#1395`, `#1396`)** | Residual-lookahead `L+1` router speculation + stacked `antirez/ds4` CUDA/PCIe Gen5 optimizations | **`26.09` steady** (`96.6×`) | **`100%` char-exact** (256 tokens: `1142/1142` & `919/919`) |
 
 ![Lossless CUDA Speed Progression](docs/charts/speed_progression.png)
 
@@ -80,9 +81,9 @@ Measured on **`1× NVIDIA RTX PRO 6000 Blackwell (96 GB VRAM) + 176 GB RAM`** (`
 
 ## Quick Start
 
-### Option 1: `antirez/ds4` (Recommended — `21.05 tok/s` lossless on `1× 96 GB GPU + 176 GB RAM`)
+### Option 1: `antirez/ds4` (Recommended — `26.09 tok/s` steady on `1× 96 GB GPU + 176 GB RAM`)
 
-Apply patches `0001`–`0011` from [`patches/`](patches/README.md) on top of `antirez/ds4` (upstream Micro-PR 1/4: [`antirez/ds4#1390`](https://github.com/antirez/ds4/pull/1390)):
+Apply the stacked `antirez/ds4` PRs ([`#1390`](https://github.com/antirez/ds4/pull/1390), [`#1391`](https://github.com/antirez/ds4/pull/1391), [`#1395`](https://github.com/antirez/ds4/pull/1395), [`#1396`](https://github.com/antirez/ds4/pull/1396)) or patches from [`patches/`](patches/README.md) on top of `antirez/ds4`:
 
 ```bash
 # 1. Inspect GGUF metadata and per-layer expert counts
@@ -129,14 +130,4 @@ python3 assembler/convert_gguf_for_llamacpp.py \
 - **Model weights (`Ergo-1.0-Compact`):** Derived from `Amazon-FMR/Ergo` and governed by the **Amazon Ergo Open-Weights License** and **Acceptable Use Policy**.
 
 ---
-**Work with the author**
-I take paid, fixed-scope engagements on compact LLM training, pruning, and single-GPU inference ($450 60-min audit or sprint).
-Book an AI Architecture Audit: https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min
-Studio & SOW: https://tedin7.github.io/ | Contact: tommasoderosa94@gmail.com
-
-### Production Dev-Kits
-
-- [NIM / vLLM GPU Autotuner Kit](https://tommaso83.gumroad.com/l/vllm-autotuner-kit) (EUR 49)
-- [Self-Hosted Hybrid LLM Gateway + CI Eval Runner](https://tommaso83.gumroad.com/l/hybrid-llm-gateway) (EUR 79)
-- [Cloud-to-Hetzner FinOps Migration Kit](https://tommaso83.gumroad.com/l/cloud-to-hetzner-kit) (EUR 39)
-- Full catalog: https://tedin7.github.io/
+**Consulting / Contact:** Available for 48h single-GPU / MoE inference profiling audits — [Cal.com](https://cal.com/tommaso-de-rosa-qz04uf/ai-audit-60min) | [Contra](https://contra.com/s/7EvQW2Ps-48h-ai-and-mo-e-inference-cost-cut-sprint) | `tommasoderosa94@gmail.com`
