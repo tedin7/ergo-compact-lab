@@ -101,9 +101,12 @@ def _prepare_imatrix_np(
     if imp.ndim == 1:
         if imp.shape[0] != shape[-1]:
             raise ValueError(f"imatrix length {imp.shape[0]} != ncols {shape[-1]}")
-        imp = np.broadcast_to(imp, shape).copy()
-    elif imp.shape != shape:
-        imp = np.broadcast_to(imp, shape).copy()
+        imp = np.maximum(imp, 1e-12)
+        if padded_cols != shape[-1]:
+            imp = np.pad(imp, (0, padded_cols - shape[-1]), mode="constant", constant_values=1e-12)
+        return np.broadcast_to(imp, (*shape[:-1], padded_cols))
+    if imp.shape != shape:
+        imp = np.broadcast_to(imp, shape)
     if padded_cols != shape[-1]:
         pad_width = [(0, 0)] * (imp.ndim - 1) + [(0, padded_cols - shape[-1])]
         imp = np.pad(imp, pad_width, mode="constant", constant_values=0.0)
@@ -146,24 +149,17 @@ def _q8_0_np(x: np.ndarray) -> np.ndarray:
 
 def _q4_k_np(x: np.ndarray, imatrix: Optional[np.ndarray] = None) -> np.ndarray:
     xp, orig_cols = _pad_last_dim_np(x.astype(np.float32, copy=False), 256)
-    imp = _prepare_imatrix_np(imatrix, x.shape, xp.shape[-1])
+    if imatrix is not None:
+        imp = np.asarray(imatrix, dtype=np.float32)
+        if imp.ndim == 1 and imp.shape[0] != x.shape[-1]:
+            raise ValueError(f"imatrix length {imp.shape[0]} != ncols {x.shape[-1]}")
     # Super-blocks of 256 = 8 sub-blocks of 32
     sb = xp.reshape(-1, 8, 32)
-    if imp is not None:
-        w = imp.reshape(-1, 8, 32)
-    else:
-        w = None
 
     xmin = np.minimum(np.min(sb, axis=2), 0.0)
     xmax = np.max(sb, axis=2)
     scales = (xmax - xmin) / 15.0
     mins = -xmin
-
-    if w is not None:
-        # Weighted mild refinement of sub-block scale/min around min/max
-        sw = np.sum(w, axis=2)
-        mean_x = np.sum(w * sb, axis=2) / np.maximum(sw, 1e-12)
-        del mean_x
 
     max_scale = np.max(scales, axis=1, keepdims=True)
     max_min = np.max(mins, axis=1, keepdims=True)
@@ -189,15 +185,20 @@ def _q2_k_np(x: np.ndarray, imatrix: Optional[np.ndarray] = None) -> np.ndarray:
     imp = _prepare_imatrix_np(imatrix, x.shape, xp.shape[-1])
     # Super-blocks of 256 = 16 sub-blocks of 16
     sb = xp.reshape(-1, 16, 16)
-    if imp is not None:
-        w = imp.reshape(-1, 16, 16)
-    else:
-        w = np.ones_like(sb)
+    w = imp.reshape(-1, 16, 16) if imp is not None else None
 
     xmin = np.minimum(np.min(sb, axis=2), 0.0)
     xmax = np.max(sb, axis=2)
     scales = (xmax - xmin) / 3.0
     mins = -xmin
+
+    # Hoist loop-invariant weighted sums out of the 2-step WLS refinement
+    if w is None:
+        sw = np.float32(16.0)
+        sx = np.sum(sb, axis=2)
+    else:
+        sw = np.sum(w, axis=2)
+        sx = np.sum(w * sb, axis=2)
 
     # 2-step weighted least squares refinement per sub-block (matches qkx3 spirit)
     for _ in range(2):
@@ -205,12 +206,15 @@ def _q2_k_np(x: np.ndarray, imatrix: Optional[np.ndarray] = None) -> np.ndarray:
         dm0 = mins[..., None]
         inv_dd0 = np.divide(1.0, dd0, out=np.zeros_like(dd0), where=dd0 > 1e-12)
         q0 = np.clip(np.round((sb + dm0) * inv_dd0), 0.0, 3.0)
-        # Solve weighted linear regression: sb ≈ scale * q0 - min
-        sw = np.sum(w, axis=2)
-        sq = np.sum(w * q0, axis=2)
-        sq2 = np.sum(w * q0 * q0, axis=2)
-        sx = np.sum(w * sb, axis=2)
-        sqx = np.sum(w * q0 * sb, axis=2)
+        if w is None:
+            sq = np.sum(q0, axis=2)
+            sq2 = np.sum(q0 * q0, axis=2)
+            sqx = np.sum(q0 * sb, axis=2)
+        else:
+            wq0 = w * q0
+            sq = np.sum(wq0, axis=2)
+            sq2 = np.sum(wq0 * q0, axis=2)
+            sqx = np.sum(wq0 * sb, axis=2)
         det = sw * sq2 - sq * sq
         valid = det > 1e-12
         new_scale = np.where(valid, np.divide(sw * sqx - sq * sx, det, out=np.zeros_like(det), where=valid), scales)
@@ -240,26 +244,30 @@ def _iq2_xxs_np(x: np.ndarray, imatrix: Optional[np.ndarray] = None) -> np.ndarr
     imp = _prepare_imatrix_np(imatrix, x.shape, xp.shape[-1])
     # 8 groups of 32
     grp = xp.reshape(-1, 8, 32)
-    w = imp.reshape(-1, 8, 32) if imp is not None else np.ones_like(grp)
 
-    # Symmetric 2-bit codebook levels {-3, -1, 1, 3} (normalized by 3)
-    levels = np.array([-3.0, -1.0, 1.0, 3.0], dtype=np.float32)
-
-    # Initial group scale from weighted RMS or max
-    rms = np.sqrt(np.sum(w * grp * grp, axis=2) / np.maximum(np.sum(w, axis=2), 1e-12))
+    # Initial group scale from weighted RMS or max (skip allocating ones_like when imatrix is None)
+    if imp is None:
+        rms = np.sqrt(np.mean(grp * grp, axis=2))
+    else:
+        w = imp.reshape(-1, 8, 32)
+        rms = np.sqrt(np.sum(w * grp * grp, axis=2) / np.maximum(np.sum(w, axis=2), 1e-12))
     g_scale = np.maximum(rms / 1.5, np.max(np.abs(grp), axis=2) / 3.0)
 
     # Quantize group scales to 4-bit (0..15) with fp16 super-block scale d
     d_block = _fp16_round_np(np.max(g_scale, axis=1, keepdims=True) / 15.0)
-    inv_d = np.where(d_block > 0.0, 1.0 / d_block, 0.0)
+    inv_d = np.divide(1.0, d_block, out=np.zeros_like(d_block), where=d_block > 0.0)
     ls = np.clip(np.round(g_scale * inv_d), 0.0, 15.0)
     eff_scale = (d_block * ls)[..., None]  # (B, 8, 1)
 
-    # Nearest codebook level per element
-    cand = eff_scale[..., None] * levels.reshape(1, 1, 1, 4)  # (B, 8, 32, 4)
-    err = (grp[..., None] - cand) ** 2
-    best = np.argmin(err, axis=-1)
-    deq = (eff_scale * levels[best]).reshape(*xp.shape)
+    # Exact closed-form nearest level in {-3, -1, 1, 3} (midpoints {-2, 0, +2}, ties to lower index)
+    # without materializing 4x 4D candidate/error tensors.
+    half_inv_eff = np.divide(np.float32(0.5), eff_scale, out=np.zeros_like(eff_scale), where=eff_scale > 0.0)
+    lv = np.ceil(grp * half_inv_eff)
+    np.clip(lv, np.float32(-1.0), np.float32(2.0), out=lv)
+    lv *= np.float32(2.0)
+    lv -= np.float32(1.0)
+    lv *= eff_scale
+    deq = lv.reshape(*xp.shape)
     return deq[..., :orig_cols]
 
 
